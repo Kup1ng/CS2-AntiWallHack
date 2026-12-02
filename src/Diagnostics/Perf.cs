@@ -52,6 +52,7 @@ internal enum PerfCounter
     IgnoreLength, // EntitiesToIgnore.Count summed over Check calls that traced
     HitTests,     // occluded hits whose entity was tested
     WorldHits,    // occluded hits on the world entity (index 0)
+    LiveEvals,    // Live() evaluations of stored snapshots (at most one per snapshot per pass)
     Count
 }
 
@@ -62,7 +63,7 @@ internal static class Perf
     public static bool Enabled;
 
     private static readonly string[] SectionNames = ["cs2", "transmit", "gate", "begin", "snapshot", "scene", "weapons", "equipment", "evaluate", "check", "trace", "smoke", "prepare", "ignore", "hitent", "occluder", "ignscan", "ignloop", "addr", "hidden", "withhold", "ontick", "world"];
-    private static readonly string[] CounterNames = ["recipients", "frame_ticks", "players", "walked", "viewers", "queried", "held", "vis_blocked", "check_hidden", "filter_calls", "hidden_pairs", "withheld", "alloc_b", "ign_len", "hit_tests", "world_hits"];
+    private static readonly string[] CounterNames = ["recipients", "frame_ticks", "players", "walked", "viewers", "queried", "held", "vis_blocked", "check_hidden", "filter_calls", "hidden_pairs", "withheld", "alloc_b", "ign_len", "hit_tests", "world_hits", "live_evals"];
     private static readonly PerfSection[] CalledSections = [PerfSection.Transmit, PerfSection.Check, PerfSection.Trace];
     private const long ReportSeconds = 5;
 

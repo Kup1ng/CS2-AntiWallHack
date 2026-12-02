@@ -20,6 +20,12 @@ internal sealed class PlayerVisibility
 
     private int frameTick = -1;
 
+    // One pass per BeginFrame call, that is per OnTransmit or DriveFromTick invocation (also a second invocation in the
+    // same tick, which reuses the frame). Within a pass only this plugin's managed code, read-only trace queries and
+    // SwiftlyS2's read-only trace filter run on the game thread, so nothing Live() reads (the player's disposed flag,
+    // SwiftlyS2's entity table, the pawn and controller schema fields) can change: Live is computed once per pass.
+    private long pass;
+
     public int Traces => sight.Traces;
     public int BudgetSkips => sight.BudgetSkips;
     public int HiddenPairs { get; private set; }
@@ -53,6 +59,8 @@ internal sealed class PlayerVisibility
 
     public void BeginFrame(int tick, VisibilityMap map)
     {
+        pass++;
+
         if (frameTick == tick)
             return;
 
@@ -138,6 +146,9 @@ internal sealed class PlayerVisibility
             }
 
             Perf.Stop(PerfSection.Weapons, owned);
+            // Live(player, pawn) was true above, in this same pass.
+            frame.LivePass = pass;
+            frame.LiveValue = true;
             players[slot] = frame;
             built++;
         }
@@ -209,6 +220,19 @@ internal sealed class PlayerVisibility
 
     private static bool Live(SwiftlyS2.Shared.Players.IPlayer player, CCSPlayerPawn? pawn) => player.IsValid && pawn is { IsValid: true } && pawn.Health > 0 && pawn.LifeState == 0 && !pawn.IsSpawning && player.Controller is { IsValid: true } controller && pawn.Controller.Value?.Address == controller.Address && controller.PlayerPawn.Value?.Address == pawn.Address;
 
+    // Live for a stored snapshot, computed at most once per pass (see pass); the value cannot change within a pass.
+    private bool Live(PlayerSnapshot s)
+    {
+        if (s.LivePass != pass)
+        {
+            Perf.Count(PerfCounter.LiveEvals);
+            s.LiveValue = Live(s.Player, s.Pawn);
+            s.LivePass = pass;
+        }
+
+        return s.LiveValue;
+    }
+
     private ulong ReadButtons(CCSPlayerPawn pawn)
     {
         if (!settings.CornerPrediction)
@@ -238,7 +262,7 @@ internal sealed class PlayerVisibility
     }
 
     // TestSwitches.BotViewers (test only) also admits bots, which may never ack a snapshot.
-    private static bool Eligible(PlayerSnapshot? viewer) => viewer != null && Live(viewer.Player, viewer.Pawn) && (!viewer.Player.IsFakeClient || TestSwitches.BotViewers) && !viewer.Player.ServerSideClient.IsHLTV && (viewer.Player.ServerSideClient.DeltaTick >= 0 || (TestSwitches.BotViewers && viewer.Player.IsFakeClient));
+    private bool Eligible(PlayerSnapshot? viewer) => viewer != null && Live(viewer) && (!viewer.Player.IsFakeClient || TestSwitches.BotViewers) && !viewer.Player.ServerSideClient.IsHLTV && (viewer.Player.ServerSideClient.DeltaTick >= 0 || (TestSwitches.BotViewers && viewer.Player.IsFakeClient));
 
     // Test only: bots may get no CheckTransmit info of their own, so evaluate them as viewers here
     // to load the checks without humans. Nothing is withheld from a bot without an info.
@@ -278,7 +302,7 @@ internal sealed class PlayerVisibility
             if (pairs.NeedsQuery(slot, other, tick))
             {
                 queried++;
-                var value = target.Complete && Live(target.Player, target.Pawn) ? CheckTimed(viewer, target, map) : DirectVisibility.Unknown;
+                var value = target.Complete && Live(target) ? CheckTimed(viewer, target, map) : DirectVisibility.Unknown;
                 hiddenResults += value == DirectVisibility.Hidden ? 1 : 0;
                 pairs.CompleteQuery(slot, other, tick, settings.VisibleGraceTicks, value);
             }
@@ -317,7 +341,7 @@ internal sealed class PlayerVisibility
             var target = players[other];
 
             if (target == null || target.Team == viewer!.Team || !pairs.Hidden(slot, other, tick) ||
-                !Live(target.Player, target.Pawn) || target.Entities.Any(entity => !entity.IsValid || entity.Index == 0 || entity.Index >= TransmitMask.EntityLimit))
+                !Live(target) || target.Entities.Any(entity => !entity.IsValid || entity.Index == 0 || entity.Index >= TransmitMask.EntityLimit))
             {
                 continue;
             }

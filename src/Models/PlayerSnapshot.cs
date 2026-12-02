@@ -22,4 +22,8 @@ internal sealed class PlayerSnapshot
     public Vector EyeLead { get; set; }
     public List<CEntityInstance> Entities { get; } = [];
     public bool Complete { get; set; } = true;
+
+    // Live() of this snapshot as last computed by PlayerVisibility, valid only while LivePass is the current pass.
+    public long LivePass;
+    public bool LiveValue;
 }
