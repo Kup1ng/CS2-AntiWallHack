@@ -23,6 +23,8 @@ internal enum PerfSection
     Prepare,     // PrepareViewer called from Check (inside Check; its trace is also in Trace)
     Ignore,      // EntitiesToIgnore/OwnersToIgnore setup in Check (inside Check)
     HitEntity,   // the occluded hit's entity test (IsOccluder + EntitiesToIgnore.Any, inside Check)
+    Occluder,    // IsOccluder on the hit entity (inside HitEntity)
+    IgnoreScan,  // EntitiesToIgnore.Any on the hit entity (inside HitEntity)
     Hidden,      // GetHidden calls
     Withhold,    // the TransmitMask.Withhold loops
     GameTick,    // OnTick handler
@@ -45,6 +47,9 @@ internal enum PerfCounter
     HiddenPairs,  // viewer/target pairs withheld by GetHidden
     Withheld,     // entity bits cleared by TransmitMask.Withhold
     Allocated,    // managed bytes allocated inside OnTransmit
+    IgnoreLength, // EntitiesToIgnore.Count summed over Check calls that traced
+    HitTests,     // occluded hits whose entity was tested
+    WorldHits,    // occluded hits on the world entity (index 0)
     Count
 }
 
@@ -54,8 +59,8 @@ internal static class Perf
 {
     public static bool Enabled;
 
-    private static readonly string[] SectionNames = ["cs2", "transmit", "gate", "begin", "snapshot", "scene", "weapons", "equipment", "evaluate", "check", "trace", "smoke", "prepare", "ignore", "hitent", "hidden", "withhold", "ontick", "world"];
-    private static readonly string[] CounterNames = ["recipients", "frame_ticks", "players", "walked", "viewers", "queried", "held", "vis_blocked", "check_hidden", "filter_calls", "hidden_pairs", "withheld", "alloc_b"];
+    private static readonly string[] SectionNames = ["cs2", "transmit", "gate", "begin", "snapshot", "scene", "weapons", "equipment", "evaluate", "check", "trace", "smoke", "prepare", "ignore", "hitent", "occluder", "ignscan", "hidden", "withhold", "ontick", "world"];
+    private static readonly string[] CounterNames = ["recipients", "frame_ticks", "players", "walked", "viewers", "queried", "held", "vis_blocked", "check_hidden", "filter_calls", "hidden_pairs", "withheld", "alloc_b", "ign_len", "hit_tests", "world_hits"];
     private static readonly PerfSection[] CalledSections = [PerfSection.Transmit, PerfSection.Check, PerfSection.Trace];
     private const long ReportSeconds = 5;
 

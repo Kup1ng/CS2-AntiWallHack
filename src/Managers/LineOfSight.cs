@@ -133,6 +133,7 @@ internal sealed class LineOfSight
         trace.OwnersToIgnore.Add(viewer.Pawn);
         trace.OwnersToIgnore.Add(target.Pawn);
         Perf.Stop(PerfSection.Ignore, ignoring);
+        Perf.Count(PerfCounter.IgnoreLength, trace.EntitiesToIgnore.Count);
 
         int viewerSlot = viewer.Player.PlayerID;
         int targetSlot = target.Player.PlayerID;
@@ -202,7 +203,26 @@ internal sealed class LineOfSight
             }
 
             long tested = Perf.Start();
-            bool unknownHit = hit.Entity is { } entity && (!IsOccluder(entity) || trace.EntitiesToIgnore.Any(ignored => ignored.Address == entity.Address));
+            bool unknownHit = false;
+            if (hit.Entity is { } entity)
+            {
+                Perf.Count(PerfCounter.HitTests);
+                if (Perf.Enabled && entity.Index == 0)
+                    Perf.Count(PerfCounter.WorldHits);
+                long occ = Perf.Start();
+                bool occluder = IsOccluder(entity);
+                Perf.Stop(PerfSection.Occluder, occ);
+                if (!occluder)
+                {
+                    unknownHit = true;
+                }
+                else
+                {
+                    long scan = Perf.Start();
+                    unknownHit = trace.EntitiesToIgnore.Any(ignored => ignored.Address == entity.Address);
+                    Perf.Stop(PerfSection.IgnoreScan, scan);
+                }
+            }
             Perf.Stop(PerfSection.HitEntity, tested);
 
             if (unknownHit)
