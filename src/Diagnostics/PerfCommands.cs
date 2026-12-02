@@ -12,6 +12,7 @@ public sealed partial class Plugin
         commands.Add(Core.Command.RegisterCommand("awh_perf", OnPerfCommand, true));
         commands.Add(Core.Command.RegisterCommand("awh_test_bot_viewers", OnBotViewersCommand, true));
         commands.Add(Core.Command.RegisterCommand("awh_compare", OnCompareCommand, true));
+        commands.Add(Core.Command.RegisterCommand("awh_smoke_probe", OnSmokeProbeCommand, true));
     }
 
     private void UnregisterCommands()
