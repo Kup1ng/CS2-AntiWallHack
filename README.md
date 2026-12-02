@@ -122,11 +122,11 @@ The plugin reuses visibility decisions within the same tick. If the shared trace
 
 ## Compare harness (fork test tool)
 
-Test builds of this fork (version `1.0.3-perf7-compare`) carry a copy of upstream's pipeline (commit 94270dd: `PlayerVisibility`, `LineOfSight` and `PlayerSnapshot` under `src/Reference/`, unchanged except for the `awh_test_bot_viewers` switch in its `Eligible`). While compare is on, the copy runs after every pass of the fork's filter (each CheckTransmit call, and each tick-driven pass of `awh_test_bot_viewers 2`) on the same tick, with the same viewers in the same order. It has its own snapshots, pair state, trace budget and smoke state, and it never withholds anything. For each recipient the harness compares two things: whether each side filters that recipient at all, and the set of entity indices each side would withhold. Every filter reset and HE detonation reaches both sides. The fork's withholds do not change, and with compare off the only added cost is a null test.
+Test builds of this fork (version `1.0.3-perf7-compare`) carry a copy of upstream's pipeline (commit 94270dd: `PlayerVisibility`, `LineOfSight` and `PlayerSnapshot` under `src/Reference/`, unchanged except for the `awh_test_bot_viewers` switch in its `Eligible`). While compare is on, the copy runs after every pass of the fork's filter (each CheckTransmit call, and each tick-driven pass of `awh_test_bot_viewers 2`) on the same tick, with the same viewers in the same order. It has its own snapshots, pair state, trace budget and smoke state, and it never withholds anything. For each recipient the harness compares whether each side filters that recipient at all, and the set of entity indices each side would withhold. After each pass it also compares the two pipelines' internal state: every pair verdict and deadline (64x64), the trace and budget-skip counts, and the smoke filter's state. Every filter reset and HE detonation reaches both sides. The fork's withholds do not change, and with compare off the only added cost is a null test.
 
 Server console commands (not saved):
 
-- `awh_compare on` starts the reference. Creating it runs the smoke filter's server binary check again. Counting starts at the first filter reset (round start, death, spawn or freeze time) that comes at least 3 s later, when both sides hold the same state. `armed=1` in the log line shows that counting has started.
+- `awh_compare on` starts the reference. Creating it runs the smoke filter's server binary check again. Counting starts at the next filter reset (round start, death, spawn, freeze time, warmup) at which smoke filtering is on in both pipelines or off in both. At that reset the harness copies the fork's smoke memory (recent HE detonations and the smoke cooldown, the only state a reset keeps) into the reference and checks that the two are equal. If smoke is on in only one pipeline, it logs `smoke_state_diff: not arming` and does not count. `armed=1` in the log line shows that counting has started.
 - `awh_compare status` prints the totals since `on`.
 - `awh_compare selftest` waits for the next recipient that both sides filter and that has a hidden entity in both sets. It compares that recipient again with one index dropped from the harness's copy of the fork's set and one index added to it. The `selftest` line must say `PASS` (only_new +1, only_old +1). Real withholding is never touched.
 - `awh_compare off` logs the totals and stops.
@@ -134,14 +134,26 @@ Server console commands (not saved):
 Every 5 s the log gets one line for the last 5 s, followed by the totals since `on`:
 
 ```text
-[awh-compare] passes=.. recipients=.. pairs_hidden=fork/upstream entities_both=.. only_new=.. only_old=.. status_diff=.. ref_errors=.. armed=1 unarmed_passes=.. | since on: ...
+[awh-compare] passes=.. recipients=.. pairs_hidden=fork/upstream entities_both=.. only_new=.. only_old=.. status_diff=.. pair_diff=.. trace_diff=.. smoke_diff=.. ref_errors=.. smoke_passes=.. vacuous=0|1 armed=1 unarmed_passes=.. smoke=fork/upstream | since on: ...
 ```
 
-- `only_new` counts entities the fork withholds and upstream does not (the fork hides a visible enemy). `only_old` counts entities upstream withholds and the fork does not (the fork leaks an enemy). `status_diff` counts recipients that one side filtered and the other did not. All three must stay 0. `entities_both` and `pairs_hidden` show that the comparison had work to do.
-- The first 20 mismatches on each map get their own `mismatch` (or `status`) line. It gives the tick, the recipient's slot and team, the entity's index and designer name, the side that withheld it, the owning player's slot, and both sides' pair verdict for that viewer and owner.
-- `ref_errors` counts exceptions inside the reference or the comparison; the first 5 are logged with their stack. They never reach the real filter, and counting pauses until the next filter reset.
-- Recipients are the CheckTransmit recipients. With `awh_test_bot_viewers 2` they are the bot viewers. With `awh_test_bot_viewers 1`, both sides evaluate bots as viewers, but only real recipients are compared.
+- `only_new` counts entities the fork withholds and upstream does not (the fork hides a visible enemy). `only_old` counts entities upstream withholds and the fork does not (the fork leaks an enemy). `status_diff` counts recipients that one side filtered and the other did not.
+- `pairs_hidden` gives the hidden viewer-enemy pairs on each side; the two numbers must be equal. `entities_both` counts entities both sides withheld.
+- `pair_diff` counts pair cells (viewer, target) whose verdict or deadline differs, including viewers that are not compared recipients. `trace_diff` counts passes with a different trace or budget-skip count. `smoke_diff` counts passes after which the two smoke filters' state differs.
+- `ref_errors` counts exceptions inside the reference or the comparison; the first 5 are logged with their stack. They never reach the real filter, and counting pauses until the next filter reset. In production upstream would have stopped filtering at such an exception, so any `ref_errors` fails the run.
+- `smoke=fork/upstream` shows whether smoke filtering is on in each pipeline (1 on, 0 off). `smoke_passes` counts passes in which the fork's smoke check had at least one smoke on the map. The smoke filter only runs on the CS2 server builds it was checked against. With `smoke=0/0` or `smoke_passes=0` the run did not test the smoke path, and the result must say so.
+- `vacuous=1` means passes were counted but no entity was withheld by either side, so nothing was really compared.
+- The first 20 mismatches on each map get their own line: `mismatch` (the tick, the recipient's slot and team, the entity's index and designer name, the side that withheld it, the owning player's slot, and both sides' pair verdict for that viewer and owner), `status`, `pair` (the first differing cell of the pass and both sides' verdict), `traces` (both sides' counts) or `smoke_state` (both sides' smoke state).
+- Recipients are the CheckTransmit recipients. With `awh_test_bot_viewers 2` they are the bot viewers. Mode 2 only runs on ticks when CS2 sends no snapshot to anyone, so it needs CSTV off (`tv_enable 0`): with CSTV on, the only recipient is the CSTV client, which neither side filters, and nothing is compared. With `awh_test_bot_viewers 1`, both sides evaluate bots as viewers, but only real recipients have their withheld sets compared; the bots' pair verdicts are still compared through `pair_diff`. Mode 1 without a human compares no sets.
 - Do not read `awh_perf` timings while compare is on, because the reference runs inside the timed transmit call.
+
+A run passes only if all of these hold:
+
+- the `since on` totals show `armed=1`, `passes` > 0, `entities_both` > 0 (`vacuous=0`), and `pairs_hidden` with two equal numbers;
+- `only_new`, `only_old`, `status_diff`, `pair_diff`, `trace_diff`, `smoke_diff` and `ref_errors` are all 0;
+- the `selftest` line says `PASS`;
+- the server log has no `Smoke filtering disabled` line (either wording) after plugin load or `awh_compare on`, and no `AntiWallHack filtering stopped` line;
+- the result states whether the smoke path was covered (`smoke=1/1` and `smoke_passes` > 0) or not.
 
 ## FAQ
 

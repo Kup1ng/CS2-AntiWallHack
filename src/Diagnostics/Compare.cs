@@ -591,6 +591,6 @@ internal sealed class CompareHarness : IHiddenSink
         }
 
         public readonly string Format(bool armed) => string.Create(CultureInfo.InvariantCulture,
-            $"passes={Passes} recipients={Recipients} pairs_hidden={PairsNew}/{PairsOld} entities_both={Both} only_new={OnlyNew} only_old={OnlyOld} status_diff={StatusDiff} pair_diff={PairDiff} trace_diff={TraceDiff} smoke_diff={SmokeDiff} ref_errors={RefErrors} smoke_passes={SmokePasses} armed={(armed ? 1 : 0)} unarmed_passes={Skipped}");
+            $"passes={Passes} recipients={Recipients} pairs_hidden={PairsNew}/{PairsOld} entities_both={Both} only_new={OnlyNew} only_old={OnlyOld} status_diff={StatusDiff} pair_diff={PairDiff} trace_diff={TraceDiff} smoke_diff={SmokeDiff} ref_errors={RefErrors} smoke_passes={SmokePasses} vacuous={(Passes > 0 && Both == 0 ? 1 : 0)} armed={(armed ? 1 : 0)} unarmed_passes={Skipped}");
     }
 }
