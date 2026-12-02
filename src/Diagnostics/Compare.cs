@@ -59,6 +59,7 @@ internal sealed class CompareHarness : IHiddenSink
     private bool armed;
     private bool selftestPending;
     private int errorLogs;
+    private int smokeRefusals;
     private int detailsLeft = MaxDetails;
     private VisibilityMap? lastMap;
     private long nextReport;
@@ -227,7 +228,9 @@ internal sealed class CompareHarness : IHiddenSink
                 // An explosion from before 'on' (only the real SmokeManager has it) stops mattering 3 s after it, and
                 // so does a smoke cooldown it started; on a new map (time went back) it is in the future and ignored.
                 float now = core.Engine.GlobalVars.CurrentTime;
-                armed = now > onTime + SmokeWindowSeconds || now < onTime;
+
+                if (now > onTime + SmokeWindowSeconds || now < onTime)
+                    armed = SmokeAgrees();
             }
         }
         catch (Exception error)
@@ -267,6 +270,27 @@ internal sealed class CompareHarness : IHiddenSink
     // smoke path (IsSmokeHidden, SmokeManager) is not exercised at all, so a clean run says nothing about smoke.
     private string SmokeLabel() =>
         "smoke=" + CompareProbe.Flag(CompareProbe.SmokeOn(realSmoke)) + "/" + CompareProbe.Flag(CompareProbe.SmokeOn(refSmoke));
+
+    // The reference ran SmokeCompatibility.Verify again at 'on', the fork at plugin load, and the fork may also have turned
+    // smoke off at run time since. If the two differ (or cannot be read), every smoke-blocked pair would differ, so the
+    // harness does not arm; the reason is in a "Smoke filtering disabled" line in the server log.
+    private bool SmokeAgrees()
+    {
+        bool? realOn = CompareProbe.SmokeOn(realSmoke);
+        bool? refOn = CompareProbe.SmokeOn(refSmoke);
+
+        if (realOn != null && realOn == refOn)
+            return true;
+
+        if (smokeRefusals < MaxErrorLogs)
+        {
+            smokeRefusals++;
+            logger.LogWarning("{Message}", "[awh-compare] smoke_state_diff: not arming, " + SmokeLabel() +
+                " (fork/upstream). Smoke filtering is on in only one pipeline; see the 'Smoke filtering disabled' line in the log. Reload the plugin (or restart the server), then run awh_compare on again.");
+        }
+
+        return false;
+    }
 
     private void Prepare(VisibilityMap map)
     {
