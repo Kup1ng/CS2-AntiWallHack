@@ -66,6 +66,13 @@ internal sealed class SmokeManager
 
     private void Capture()
     {
+        long timed = Perf.Start();
+        try { CaptureVolumes(); }
+        finally { Perf.Stop(PerfSection.SmokeCapture, timed, PerfCounter.SmokeVolumes, count); }
+    }
+
+    private void CaptureVolumes()
+    {
         captured = true;
         count = 0;
         now = core.Engine.GlobalVars.CurrentTime;
@@ -110,8 +117,9 @@ internal sealed class SmokeManager
 
                 var volume = volumes[count] ??= new SmokeVolume();
                 var detonation = entity.SmokeDetonationPos;
-                float interval = core.Engine.GlobalVars.IntervalPerTick;
-                float started = entity.SmokeEffectTickBegin * (interval is > 0.001f and < 0.1f ? interval : 1f / 64);
+                // CS2 runs 64 ticks per second. SwiftlyS2's GlobalVars.IntervalPerTick is not used: on build 2000951 it
+                // read 0 on one tick and 0.0995 on another.
+                float started = entity.SmokeEffectTickBegin / 64f;
                 var read = SmokeSnapshotReader.Read(entity.Address, volumeOffset, now, new Vector3(detonation.X, detonation.Y, detonation.Z), started, volume, frameBuffer);
 
                 if (read == SmokeRead.NotThisSmoke)
@@ -120,7 +128,7 @@ internal sealed class SmokeManager
                     if (unmatched < 3)
                     {
                         unmatched++;
-                        core.Logger.LogWarning("Smoke at ({X:F0} {Y:F0} {Z:F0}) not used: its volume data does not match its detonation position, start tick or density on this CS2 build.", detonation.X, detonation.Y, detonation.Z);
+                        core.Logger.LogWarning("Smoke at ({X:F0} {Y:F0} {Z:F0}) not used this tick: its volume data failed the {Check} check (start {Start:F3}, now {Now:F3}).", detonation.X, detonation.Y, detonation.Z, SmokeSnapshotReader.LastMismatch, started, now);
                     }
 
                     continue;
@@ -149,6 +157,7 @@ internal sealed class SmokeManager
     {
         if (!available || !settings.SmokeOcclusion || !float.IsFinite(prediction)) return false;
         if (!captured) Capture();
+        Perf.Count(PerfCounter.SmokeLines);
 
         float total = 0;
 
@@ -164,7 +173,9 @@ internal sealed class SmokeManager
 
             cellBudget -= 128;
 
+            long walked = Perf.Start();
             total += SmokeOcclusion.Contribution(volume, start, end, prediction);
+            Perf.Stop(PerfSection.SmokeWalk, walked, PerfCounter.SmokeWalks, 1);
 
             if (total >= 0.2f) 
                 return true;

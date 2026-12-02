@@ -16,8 +16,21 @@ internal enum SmokeRead
     Invalid,
 }
 
+// Which per-smoke check a NotThisSmoke failed (for the log).
+internal enum SmokeMismatch
+{
+    None,
+    Input,
+    Centre,
+    Start,
+    Opaque,
+}
+
 internal static class SmokeSnapshotReader
 {
+    // The check behind the last NotThisSmoke (game thread only).
+    public static SmokeMismatch LastMismatch;
+
     public const int FrameBytes = 0x80000;
 
     // Largest distance between the header's centre and the detonation position that still counts as the same point.
@@ -32,8 +45,13 @@ internal static class SmokeSnapshotReader
     // interval): two fingerprints of the same smoke the private header must repeat before it is trusted.
     public static SmokeRead Read(nint entity, int volumeOffset, float now, Vector3 detonation, float expectedStart, SmokeVolume output, byte[] frameBuffer)
     {
+        LastMismatch = SmokeMismatch.None;
+
         if (!SmokeOcclusion.Finite(detonation) || !float.IsFinite(expectedStart))
+        {
+            LastMismatch = SmokeMismatch.Input;
             return SmokeRead.NotThisSmoke;
+        }
 
         if (entity <= 0 || entity > nint.MaxValue - volumeOffset - 240 || !float.IsFinite(now)) 
             return SmokeRead.Invalid;
@@ -50,14 +68,20 @@ internal static class SmokeSnapshotReader
             var headerCentre = new Vector3(BitConverter.ToSingle(header[212..]), BitConverter.ToSingle(header[216..]), BitConverter.ToSingle(header[220..]));
 
             if (!SmokeOcclusion.Finite(headerCentre) || Vector3.DistanceSquared(headerCentre, detonation) > CentreTolerance * CentreTolerance)
+            {
+                LastMismatch = SmokeMismatch.Centre;
                 return SmokeRead.NotThisSmoke;
+            }
 
             long storageValue = BitConverter.ToInt64(header[112..]);
             int frame = BitConverter.ToInt32(header[236..]);
             float started = BitConverter.ToSingle(header[12..]);
 
             if (!float.IsFinite(started) || MathF.Abs(started - expectedStart) > StartTolerance)
+            {
+                LastMismatch = SmokeMismatch.Start;
                 return SmokeRead.NotThisSmoke;
+            }
 
             var center = headerCentre;
 
@@ -80,7 +104,10 @@ internal static class SmokeSnapshotReader
             // The opaque mask has no range to check, and one set bit blocks a sight line: a mask beside an all-empty
             // density frame is not a smoke (on build 2000951 a live smoke had 1232 dense cells and 1117 opaque bits).
             if (dense == 0 && OpaqueBits(output.Opaque) > 0)
+            {
+                LastMismatch = SmokeMismatch.Opaque;
                 return SmokeRead.NotThisSmoke;
+            }
 
             output.Center = center; output.Age = age; output.StartTime = started;
 

@@ -78,7 +78,8 @@ public sealed partial class Plugin
             nint address = smoke.Address;
             Vector det = smoke.SmokeDetonationPos;
             int tickBegin = smoke.SmokeEffectTickBegin;
-            float started = tickBegin * (interval is > 0.001f and < 0.1f ? interval : 1f / 64);
+            float started = tickBegin / 64f;
+            Core.Logger.LogInformation("[awh-smoke] GlobalVars.IntervalPerTick reads {Interval} (not used)", interval);
             var centre = new Vector3(det.X, det.Y, det.Z);
 
             int chunks = 0;
