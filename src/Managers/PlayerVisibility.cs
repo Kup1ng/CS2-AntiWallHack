@@ -262,7 +262,15 @@ internal sealed class PlayerVisibility
     }
 
     // TestSwitches.BotViewers (test only) also admits bots, which may never ack a snapshot.
-    private bool Eligible(PlayerSnapshot? viewer) => viewer != null && Live(viewer) && (!viewer.Player.IsFakeClient || TestSwitches.BotViewers) && !viewer.Player.ServerSideClient.IsHLTV && (viewer.Player.ServerSideClient.DeltaTick >= 0 || (TestSwitches.BotViewers && viewer.Player.IsFakeClient));
+    private bool Eligible(PlayerSnapshot? viewer) => viewer != null && Live(viewer) && (!viewer.Player.IsFakeClient || TestSwitches.BotViewers) && ClientReady(viewer.Player);
+
+    // ServerSideClient is a P/Invoke that re-points one shared wrapper at the slot's client, which cannot move between
+    // two expressions, so it is fetched once; IsHLTV and DeltaTick are still read once each, in the same order.
+    private static bool ClientReady(SwiftlyS2.Shared.Players.IPlayer player)
+    {
+        var client = player.ServerSideClient;
+        return !client.IsHLTV && (client.DeltaTick >= 0 || (TestSwitches.BotViewers && player.IsFakeClient));
+    }
 
     // Test only: bots may get no CheckTransmit info of their own, so evaluate them as viewers here
     // to load the checks without humans. Nothing is withheld from a bot without an info.
@@ -281,7 +289,8 @@ internal sealed class PlayerVisibility
     {
         var viewer = players[slot];
 
-        if (!Eligible(viewer) || evaluated[slot])
+        // Both lead to return and Eligible has no side effects, so the cheap test goes first.
+        if (evaluated[slot] || !Eligible(viewer))
         {
             return;
         }
