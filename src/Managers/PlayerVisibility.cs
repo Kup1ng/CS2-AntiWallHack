@@ -83,18 +83,57 @@ internal sealed class PlayerVisibility
         long snapshot = Perf.Start();
         int built = 0;
 
-        foreach (var player in core.PlayerManager.GetAllValidPlayers())
+        // Equal to upstream's GetAllValidPlayers + PlayerPawn + Live + AbsOrigin + EyePosition, without their repeated
+        // reads (each a SwiftlyS2 wrapper call, several behind a lock):
+        // - GetAllValidPlayers is PlayerObjects.Values filtered by player.IsValid, which also established that
+        //   player.Controller (one table object) is valid, so PlayerPawn is controller.PlayerPawn.Value and Live's
+        //   player.IsValid and controller tests are true; its last clause compares pawn with the expression pawn came from.
+        // - AbsOrigin is CBodyComponent?.SceneNode?.AbsOrigin: both getters return a wrapper only for a non-null pointer,
+        //   and the wrappers' IsValid is that pointer test. EyePosition (SwiftlyS2 1.5.5) is that origin with
+        //   Z += ViewOffset.Z.Value after the pawn IsValid test already passed here; re-check it on a SwiftlyS2 upgrade.
+        // - TeamNum, Collision Mins/Maxs, AbsVelocity and EyeAngles are entity memory nothing writes during BeginFrame.
+        foreach (var player in core.PlayerManager.GetAllPlayers())
         {
+            if (!player.IsValid)
+                continue;
+
             int slot = player.PlayerID;
-            var pawn = player.PlayerPawn;
 
-            if (slot is < 0 or >= 64 || !Live(player, pawn) || pawn == null || pawn.TeamNum is not (2 or 3) || pawn.AbsOrigin is not Vector origin || pawn.EyePosition is not Vector eye || pawn.Collision is not { } bounds || pawn.Identity is not { } pawnIdentity)
+            if (slot is < 0 or >= 64)
                 continue;
 
-            if (!Finite(origin) || !Finite(eye) || !Finite(bounds.Mins) || !Finite(bounds.Maxs) || !Finite(pawn.AbsVelocity) || !float.IsFinite(pawn.EyeAngles.Pitch) || !float.IsFinite(pawn.EyeAngles.Yaw) || !float.IsFinite(pawn.EyeAngles.Roll) || bounds.Mins.X >= bounds.Maxs.X || bounds.Mins.Y >= bounds.Maxs.Y || bounds.Mins.Z >= bounds.Maxs.Z)
+            var controller = player.Controller;
+            var pawn = controller.PlayerPawn.Value;
+
+            if (pawn is not { IsValid: true } || pawn.Health <= 0 || pawn.LifeState != 0 || pawn.IsSpawning || pawn.Controller.Value?.Address != controller.Address)
                 continue;
 
-            var identity = (player.SessionId, pawnIdentity.EntityHandle.Raw, pawn.TeamNum);
+            byte team = pawn.TeamNum;
+
+            if (team is not (2 or 3))
+                continue;
+
+            var scene = pawn.CBodyComponent?.SceneNode;
+
+            if (scene == null)
+                continue;
+
+            Vector origin = scene.AbsOrigin;
+            Vector eye = origin;
+            eye.Z += pawn.ViewOffset.Z.Value;
+
+            if (pawn.Collision is not { } bounds || pawn.Identity is not { } pawnIdentity)
+                continue;
+
+            Vector mins = bounds.Mins;
+            Vector maxs = bounds.Maxs;
+            Vector velocity = pawn.AbsVelocity;
+            QAngle angles = pawn.EyeAngles;
+
+            if (!Finite(origin) || !Finite(eye) || !Finite(mins) || !Finite(maxs) || !Finite(velocity) || !float.IsFinite(angles.Pitch) || !float.IsFinite(angles.Yaw) || !float.IsFinite(angles.Roll) || mins.X >= maxs.X || mins.Y >= maxs.Y || mins.Z >= maxs.Z)
+                continue;
+
+            var identity = (player.SessionId, pawnIdentity.EntityHandle.Raw, team);
 
             if (identities[slot] != identity)
             {
@@ -108,15 +147,15 @@ internal sealed class PlayerVisibility
                 Pawn = pawn,
                 Origin = origin,
                 Eye = eye,
-                Mins = bounds.Mins,
-                Maxs = bounds.Maxs,
-                Team = pawn.TeamNum,
-                Velocity = pawn.AbsVelocity,
-                Angles = pawn.EyeAngles,
+                Mins = mins,
+                Maxs = maxs,
+                Team = team,
+                Velocity = velocity,
+                Angles = angles,
                 Buttons = ReadButtons(pawn)
             };
 
-            if (VisibilityMap.TrustHull(new(bounds.Mins.X, bounds.Mins.Y, bounds.Mins.Z), new(bounds.Maxs.X, bounds.Maxs.Y, bounds.Maxs.Z), eye.Z - origin.Z, settings.BoundsPadding, (pawn.Flags & 1) != 0))
+            if (VisibilityMap.TrustHull(new(mins.X, mins.Y, mins.Z), new(maxs.X, maxs.Y, maxs.Z), eye.Z - origin.Z, settings.BoundsPadding, (pawn.Flags & 1) != 0))
             {
                 frame.Cell = map.Cell(new(origin.X, origin.Y, origin.Z));
             }
@@ -125,9 +164,9 @@ internal sealed class PlayerVisibility
 
             long children = Perf.Start();
             var seen = new HashSet<nint>();
-            var scene = pawn.CBodyComponent?.SceneNode;
 
-            frame.Complete = scene != null && CollectChildren(scene.Child, frame.Entities, seen, 0);
+            // scene is the same wrapper upstream re-read here (the body component's cached SceneNode wrapper, same node).
+            frame.Complete = CollectChildren(scene.Child, frame.Entities, seen, 0);
             Perf.Stop(PerfSection.Scene, children);
 
             long owned = Perf.Start();
@@ -146,7 +185,7 @@ internal sealed class PlayerVisibility
             }
 
             Perf.Stop(PerfSection.Weapons, owned);
-            // Live(player, pawn) was true above, in this same pass.
+            // Live(player, pawn) holds: the tests at the top of this loop are Live's, in this same pass.
             frame.LivePass = pass;
             frame.LiveValue = true;
             players[slot] = frame;
