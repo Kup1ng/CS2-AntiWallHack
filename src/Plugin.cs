@@ -40,6 +40,7 @@ public sealed partial class Plugin : BasePlugin
             ConfigureTransmitConvar();
             transmitHook = new TransmitHook(Core, OnTransmit, OnFailure);
             RegisterEvents();
+            RegisterCommands();
             
             if (hotReload)
             {
@@ -134,6 +135,7 @@ public sealed partial class Plugin : BasePlugin
         transmitHook = null;
 
         UnregisterEvents();
+        UnregisterCommands();
         maps?.Dispose();
         maps = null;
 
