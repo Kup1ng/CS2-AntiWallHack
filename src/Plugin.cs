@@ -140,8 +140,8 @@ public sealed partial class Plugin : BasePlugin
         }
     }
 
-    // Test only (awh_test_bot_viewers 2): the evaluation half of OnTransmit for bot viewers, timed as a transmit call
-    // with 0 recipients, on a tick when CS2 sent no snapshot (no human, no CSTV). It withholds nothing.
+    // Test only (awh_test_bot_viewers 2): OnTransmit's evaluation and GetHidden for bot viewers, timed as a transmit
+    // call with 0 recipients, on a tick when CS2 sent no snapshot (no human, no CSTV). It withholds nothing.
     private void DriveFromTick()
     {
         if (faulted || !config.Enabled || visibility == null || maps?.Current is not { } map)
@@ -166,6 +166,9 @@ public sealed partial class Plugin : BasePlugin
             long evaluate = Perf.Start();
             visibility.EvaluateBots(tick, map);
             Perf.Stop(PerfSection.Evaluate, evaluate);
+
+            // The recipient half too (GetHidden per bot slot, timed as hidden), without withholding: there are no infos.
+            visibility.MeasureHiddenForBots(tick);
         }
         catch (Exception error)
         {
