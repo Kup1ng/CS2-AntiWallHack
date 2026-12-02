@@ -80,29 +80,31 @@ internal static class SmokeCompatibility
                 path = process.Modules.Cast<ProcessModule>().FirstOrDefault(m => serverAddress >= m.BaseAddress && (ulong)(serverAddress - m.BaseAddress) < (ulong)m.ModuleMemorySize)?.FileName;
             }
 
+            // Fork: the binary list only names what upstream checked by hand; it no longer gates smoke filtering. Each smoke
+            // proves the layout itself (SmokeSnapshotReader: header centre == m_vSmokeDetonationPos), so a CS2 update that
+            // moves the volume makes its smokes hide nobody instead of reading wrong data, and one that does not move it
+            // keeps smoke filtering on without waiting for a new plugin release.
+            const string check = "each smoke's volume is checked against its detonation position";
+
             if (path == null) 
             {
-                reason = "no readable module path contains the server vtable (mapping missing or deleted)";
-                return false; 
+                reason = $"server module path not readable (mapping missing or deleted); {check}";
+                return true; 
             }
 
             using var file = File.OpenRead(path);
             
             if (!SupportedSize(OperatingSystem.IsWindows(), file.Length))
             { 
-                reason = $"unsupported server binary {path}: size {file.Length}";
-                return false; 
+                reason = $"server binary {path} (size {file.Length}) is not one upstream checked; {check}";
+                return true; 
             }
 
             uint crc = Crc32(file);
 
-            if (!Matches(OperatingSystem.IsWindows(), file.Length, crc)) 
-            { 
-                reason = $"unsupported server binary {path}: CRC32 {crc}"; 
-                return false; 
-            }
-
-            reason = $"Server fingerprint matched: {path}";
+            reason = Matches(OperatingSystem.IsWindows(), file.Length, crc)
+                ? $"server fingerprint matched upstream's list: {path}; {check}"
+                : $"server binary {path} (CRC32 {crc}) is not one upstream checked; {check}";
             return true;
         }
         catch (Exception e) { reason = e.Message; return false; }

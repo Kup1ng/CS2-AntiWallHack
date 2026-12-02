@@ -19,6 +19,7 @@ internal sealed class SmokeManager
     private float now;
     private float disabledUntil;
     private float previousTime;
+    private int unmatched;
 
     public SmokeManager(ISwiftlyCore core, Config settings)
     {
@@ -39,6 +40,8 @@ internal sealed class SmokeManager
         
         if (!available)
             core.Logger.LogInformation("Smoke filtering disabled: {Reason}.", reason);
+        else
+            core.Logger.LogInformation("Smoke filtering on: {Reason}.", reason);
     }
 
     public void BeginTick()
@@ -89,8 +92,22 @@ internal sealed class SmokeManager
                 }
 
                 var volume = volumes[count] ??= new SmokeVolume();
+                var detonation = entity.SmokeDetonationPos;
+                var read = SmokeSnapshotReader.Read(entity.Address, OperatingSystem.IsWindows() ? SmokeCompatibility.WindowsVolumeOffset : SmokeCompatibility.LinuxVolumeOffset, now, new Vector3(detonation.X, detonation.Y, detonation.Z), volume, frameBuffer);
 
-                if (!SmokeSnapshotReader.Read(entity.Address, OperatingSystem.IsWindows() ? SmokeCompatibility.WindowsVolumeOffset : SmokeCompatibility.LinuxVolumeOffset, now, volume, frameBuffer))
+                if (read == SmokeRead.NotThisSmoke)
+                {
+                    // Fork: this smoke hides nobody (fail-open), the others still count.
+                    if (unmatched < 3)
+                    {
+                        unmatched++;
+                        core.Logger.LogWarning("Smoke at ({X:F0} {Y:F0} {Z:F0}) not used: its volume data does not match its detonation position on this CS2 build.", detonation.X, detonation.Y, detonation.Z);
+                    }
+
+                    continue;
+                }
+
+                if (read != SmokeRead.Ok)
                 {
                     Disable("invalid or unreadable smoke snapshot"); 
                     return;

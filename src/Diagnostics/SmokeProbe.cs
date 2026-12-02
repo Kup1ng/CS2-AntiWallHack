@@ -140,9 +140,10 @@ public sealed partial class Plugin
 
     private void Report(nint address, string label, int offset, float now, SmokeVolume volume, byte[] frame, Vector3 centre)
     {
-        if (!SmokeSnapshotReader.Read(address, offset, now, volume, frame))
+        var read = SmokeSnapshotReader.Read(address, offset, now, centre, volume, frame);
+        if (read != SmokeRead.Ok)
         {
-            Core.Logger.LogInformation("[awh-smoke]   {Label} (+{Offset}): rejected by SmokeSnapshotReader", label, offset);
+            Core.Logger.LogInformation("[awh-smoke]   {Label} (+{Offset}): rejected by SmokeSnapshotReader ({Read})", label, offset, read);
             return;
         }
 
@@ -159,5 +160,40 @@ public sealed partial class Plugin
 
         Core.Logger.LogInformation("[awh-smoke]   {Label} (+{Offset}): ok age={Age:F2} centre_off={Off:F2} dense_cells={Dense} max={Max:F1} sum={Sum:F0} opaque_bits={Opaque} both={Both} opaque_only={OpaqueOnly} dense_only={DenseOnly}",
             label, offset, volume.Age, Vector3.Distance(volume.Center, centre), dense, max, sum, opaque, both, opaqueOnly, denseOnly);
+
+        // Where the cells are, in 20-unit cells from the grid's centre (16, 16, 16): a real smoke is a blob around it.
+        double denseRadius = 0, opaqueRadius = 0;
+        int zLow = 32, zHigh = -1;
+        for (int x = 0; x < 32; x++)
+            for (int y = 0; y < 32; y++)
+                for (int z = 0; z < 32; z++)
+                {
+                    int i = SmokeOcclusion.Morton(x, y, z);
+                    double r = Math.Sqrt((x - 15.5) * (x - 15.5) + (y - 15.5) * (y - 15.5) + (z - 15.5) * (z - 15.5));
+                    bool o = (volume.Opaque[i >> 3] & (1 << (i & 7))) != 0;
+                    if (volume.Density[i] > 0) { denseRadius += r; zLow = Math.Min(zLow, z); zHigh = Math.Max(zHigh, z); }
+                    if (o) { opaqueRadius += r; zLow = Math.Min(zLow, z); zHigh = Math.Max(zHigh, z); }
+                }
+
+        Core.Logger.LogInformation("[awh-smoke]   cells: dense mean radius {D:F1}, opaque mean radius {O:F1}, z cells {Low}..{High}",
+            dense > 0 ? denseRadius / dense : 0, opaque > 0 ? opaqueRadius / opaque : 0, zLow, zHigh);
+
+        // Sight lines at eye height through and beside the smoke, as the filter would test them (advance 0).
+        var c = volume.Center;
+        (string Name, Vector3 From, Vector3 To)[] lines =
+        [
+            ("through x", c + new Vector3(-400, 0, 40), c + new Vector3(400, 0, 40)),
+            ("through y", c + new Vector3(0, -400, 40), c + new Vector3(0, 400, 40)),
+            ("beside 100", c + new Vector3(-400, 100, 40), c + new Vector3(400, 100, 40)),
+            ("beside 200", c + new Vector3(-400, 200, 40), c + new Vector3(400, 200, 40)),
+            ("beside 300", c + new Vector3(-400, 300, 40), c + new Vector3(400, 300, 40)),
+            ("above 250", c + new Vector3(-400, 0, 250), c + new Vector3(400, 0, 250)),
+        ];
+
+        foreach (var line in lines)
+        {
+            float contribution = SmokeOcclusion.Contribution(volume, line.From, line.To, 0);
+            Core.Logger.LogInformation("[awh-smoke]   line {Name}: contribution {C:F2} -> {Verdict}", line.Name, contribution, contribution >= 0.2f ? "blocked" : "clear");
+        }
     }
 }
