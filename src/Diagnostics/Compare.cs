@@ -23,7 +23,6 @@ internal sealed class CompareHarness : IHiddenSink
 {
     private const int MaxDetails = 20;
     private const int MaxErrorLogs = 5;
-    private const float SmokeWindowSeconds = 3;
     private const long ReportSeconds = 5;
 
     private readonly ISwiftlyCore core;
@@ -55,7 +54,6 @@ internal sealed class CompareHarness : IHiddenSink
 
     private Counts window;
     private Counts total;
-    private readonly float onTime;
     private bool armed;
     private bool selftestPending;
     private int errorLogs;
@@ -72,11 +70,10 @@ internal sealed class CompareHarness : IHiddenSink
         reference = new Reference.PlayerVisibility(core, settings);
         realSmoke = CompareProbe.Smoke(real);
         refSmoke = CompareProbe.Smoke(reference);
-        onTime = core.Engine.GlobalVars.CurrentTime;
         nextReport = Stopwatch.GetTimestamp() + ReportSeconds * Stopwatch.Frequency;
     }
 
-    /// <summary>Whether passes are counted: set at the first joint reset after every pre-'on' smoke event expired.</summary>
+    /// <summary>Whether passes are counted: set at the first joint reset at which both pipelines' smoke state agrees.</summary>
     public bool Armed => armed;
 
     /// <summary>Injects one drop and one add into the next comparable recipient's fork set (harness copy only).</summary>
@@ -169,7 +166,7 @@ internal sealed class CompareHarness : IHiddenSink
                 c++;
             }
 
-            Finish(c, real, refHiddenBase, ref pass);
+            Finish(tick, c, real, refHiddenBase, ref pass);
         }
         catch (Exception error)
         {
@@ -206,7 +203,7 @@ internal sealed class CompareHarness : IHiddenSink
                     CompareRecipient(tick, slot, captureOf[slot], reference.GetHidden(slot, tick), real, ref pass);
             }
 
-            Finish(captures, real, refHiddenBase, ref pass);
+            Finish(tick, captures, real, refHiddenBase, ref pass);
         }
         catch (Exception error)
         {
@@ -214,7 +211,7 @@ internal sealed class CompareHarness : IHiddenSink
         }
     }
 
-    /// <summary>Every reset of the real filter resets the reference with it; the first one late enough arms counting.</summary>
+    /// <summary>Every reset of the real filter resets the reference with it; the first one with agreeing smoke state arms counting.</summary>
     public void OnReset()
     {
         passOpen = false;
@@ -223,14 +220,21 @@ internal sealed class CompareHarness : IHiddenSink
         {
             reference.Reset();
 
-            if (!armed)
+            // Reset clears all pipeline state on both sides except SmokeManager's explosion list, disabledUntil and
+            // previousTime. Only the fork's holds HE detonations from before 'on' (and entries it has not pruned yet,
+            // since it prunes only when it captures), which also count toward its 64-entry cap. Copying that memory into
+            // the reference makes the two SmokeManagers equal; SmokeDiff checks it before arming.
+            if (!armed && SmokeAgrees())
             {
-                // An explosion from before 'on' (only the real SmokeManager has it) stops mattering 3 s after it, and
-                // so does a smoke cooldown it started; on a new map (time went back) it is in the future and ignored.
-                float now = core.Engine.GlobalVars.CurrentTime;
+                string? diff = CompareProbe.SyncSmokeMemory(realSmoke, refSmoke) ? CompareProbe.SmokeDiff(realSmoke, refSmoke) : "smoke memory unreadable";
 
-                if (now > onTime + SmokeWindowSeconds || now < onTime)
-                    armed = SmokeAgrees();
+                if (diff == null)
+                    armed = true;
+                else if (smokeRefusals < MaxErrorLogs)
+                {
+                    smokeRefusals++;
+                    logger.LogWarning("{Message}", "[awh-compare] smoke_state_diff: not arming, " + diff);
+                }
             }
         }
         catch (Exception error)
@@ -326,7 +330,7 @@ internal sealed class CompareHarness : IHiddenSink
         }
     }
 
-    private void Finish(int recipients, PlayerVisibility real, int refHiddenBase, ref Counts pass)
+    private void Finish(int tick, int recipients, PlayerVisibility real, int refHiddenBase, ref Counts pass)
     {
         if (overflow)
             throw new InvalidOperationException("more than 64 captured recipients in one pass");
@@ -345,6 +349,19 @@ internal sealed class CompareHarness : IHiddenSink
         // Smoke coverage: the fork's smoke check had at least one active smoke volume on this tick.
         if (CompareProbe.SmokeVolumes(realSmoke) > 0)
             pass.SmokePasses = 1;
+
+        // Both SmokeManagers got the same HE events and, if the fork queries smoke exactly as upstream does, captured in the
+        // same passes, so their whole state is equal after every pass.
+        if (CompareProbe.SmokeDiff(realSmoke, refSmoke) is { } smokeDiff)
+        {
+            pass.SmokeDiff = 1;
+
+            if (detailsLeft > 0)
+            {
+                detailsLeft--;
+                logger.LogInformation("{Message}", string.Create(CultureInfo.InvariantCulture, $"[awh-compare] smoke_state tick={tick} {smokeDiff}"));
+            }
+        }
 
         window.Add(pass);
         total.Add(pass);
@@ -526,7 +543,7 @@ internal sealed class CompareHarness : IHiddenSink
 
     private struct Counts
     {
-        public long Passes, Skipped, Recipients, PairsNew, PairsOld, Both, OnlyNew, OnlyOld, StatusDiff, RefErrors, SmokePasses;
+        public long Passes, Skipped, Recipients, PairsNew, PairsOld, Both, OnlyNew, OnlyOld, StatusDiff, RefErrors, SmokePasses, SmokeDiff;
 
         public void Add(in Counts pass)
         {
@@ -539,9 +556,10 @@ internal sealed class CompareHarness : IHiddenSink
             OnlyOld += pass.OnlyOld;
             StatusDiff += pass.StatusDiff;
             SmokePasses += pass.SmokePasses;
+            SmokeDiff += pass.SmokeDiff;
         }
 
         public readonly string Format(bool armed) => string.Create(CultureInfo.InvariantCulture,
-            $"passes={Passes} recipients={Recipients} pairs_hidden={PairsNew}/{PairsOld} entities_both={Both} only_new={OnlyNew} only_old={OnlyOld} status_diff={StatusDiff} ref_errors={RefErrors} smoke_passes={SmokePasses} armed={(armed ? 1 : 0)} unarmed_passes={Skipped}");
+            $"passes={Passes} recipients={Recipients} pairs_hidden={PairsNew}/{PairsOld} entities_both={Both} only_new={OnlyNew} only_old={OnlyOld} status_diff={StatusDiff} smoke_diff={SmokeDiff} ref_errors={RefErrors} smoke_passes={SmokePasses} armed={(armed ? 1 : 0)} unarmed_passes={Skipped}");
     }
 }

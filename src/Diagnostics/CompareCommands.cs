@@ -42,7 +42,7 @@ public sealed partial class Plugin
                     return;
                 }
 
-                context.Reply("[awh-compare] on: upstream 94270dd runs after the fork on every pass; counting starts at the first filter reset (round start, death, spawn, freeze time) 3 s or more from now. One line every 5 s in the server log.");
+                context.Reply("[awh-compare] on: upstream 94270dd runs after the fork on every pass; counting starts at the next filter reset (round start, death, spawn, freeze time) at which both sides' smoke state agrees (armed=1). One line every 5 s in the server log.");
                 break;
             case "off":
                 if (compare != null)

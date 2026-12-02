@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 using System.Reflection;
 using SwiftlyS2.Shared.SchemaDefinitions;
 
@@ -23,6 +24,10 @@ internal static class CompareProbe
     private static readonly FieldInfo? OldSmoke = typeof(Reference.LineOfSight).GetField("smoke", Private);
     private static readonly FieldInfo? SmokeAvailable = typeof(SmokeManager).GetField("available", Private);
     private static readonly FieldInfo? SmokeCount = typeof(SmokeManager).GetField("count", Private);
+    private static readonly FieldInfo? SmokeCaptured = typeof(SmokeManager).GetField("captured", Private);
+    private static readonly FieldInfo? SmokeExplosions = typeof(SmokeManager).GetField("explosions", Private);
+    private static readonly FieldInfo? SmokeDisabledUntil = typeof(SmokeManager).GetField("disabledUntil", Private);
+    private static readonly FieldInfo? SmokePreviousTime = typeof(SmokeManager).GetField("previousTime", Private);
 
     /// <summary>The fork's SmokeManager (PlayerVisibility.sight.smoke), or null when reflection cannot reach it.</summary>
     public static SmokeManager? Smoke(PlayerVisibility real) =>
@@ -37,6 +42,80 @@ internal static class CompareProbe
 
     /// <summary>SmokeManager.count: the smoke volumes captured on the current tick (0 until the tick's first IsBlocked), -1 when unreadable.</summary>
     public static int SmokeVolumes(SmokeManager? smoke) => smoke != null && SmokeCount?.GetValue(smoke) is int count ? count : -1;
+
+    /// <summary>
+    /// Copies the fork's smoke memory (the HE explosion list, the cap cooldown disabledUntil and previousTime, the only
+    /// SmokeManager state that survives Reset) into the reference's own SmokeManager. Writes only the reference; the
+    /// fork's SmokeManager is read. Called at the arming reset, so the reference starts with the explosion history it
+    /// would hold had it run since plugin load (SmokeManager is upstream's unchanged code and both got every HE event).
+    /// False when reflection cannot reach a field.
+    /// </summary>
+    public static bool SyncSmokeMemory(SmokeManager? real, SmokeManager? reference)
+    {
+        if (real == null || reference == null || ReferenceEquals(real, reference) || SmokeDisabledUntil == null || SmokePreviousTime == null ||
+            SmokeExplosions?.GetValue(real) is not List<(Vector3 Center, float Time)> from ||
+            SmokeExplosions.GetValue(reference) is not List<(Vector3 Center, float Time)> to)
+            return false;
+
+        to.Clear();
+        to.AddRange(from);
+        SmokeDisabledUntil.SetValue(reference, SmokeDisabledUntil.GetValue(real));
+        SmokePreviousTime.SetValue(reference, SmokePreviousTime.GetValue(real));
+        return true;
+    }
+
+    /// <summary>
+    /// Null when both SmokeManagers hold the same state (available, captured, count, disabledUntil, previousTime and the
+    /// explosion list, entry by entry, floats compared bit for bit); otherwise "new=... old=..." describing both.
+    /// </summary>
+    public static string? SmokeDiff(SmokeManager? real, SmokeManager? old)
+    {
+        if (!TryReadSmoke(real, out var a) || !TryReadSmoke(old, out var b))
+            return "new=" + (TryReadSmoke(real, out a) ? a.Describe() : "unreadable") + " old=" + (TryReadSmoke(old, out b) ? b.Describe() : "unreadable");
+
+        int first = -1;
+
+        for (int i = 0; i < Math.Min(a.Explosions.Count, b.Explosions.Count) && first < 0; i++)
+        {
+            if (!Same(a.Explosions[i], b.Explosions[i]))
+                first = i;
+        }
+
+        if (a.Available == b.Available && a.Captured == b.Captured && a.Count == b.Count && Same(a.DisabledUntil, b.DisabledUntil) &&
+            Same(a.PreviousTime, b.PreviousTime) && a.Explosions.Count == b.Explosions.Count && first < 0)
+            return null;
+
+        string entry = first < 0 ? "" : string.Create(CultureInfo.InvariantCulture,
+            $" first_diff={first} new_entry={Entry(a.Explosions[first])} old_entry={Entry(b.Explosions[first])}");
+        return "new=" + a.Describe() + " old=" + b.Describe() + entry;
+    }
+
+    private static bool TryReadSmoke(SmokeManager? smoke, out SmokeState state)
+    {
+        state = default;
+
+        if (smoke == null || SmokeAvailable?.GetValue(smoke) is not bool available || SmokeCaptured?.GetValue(smoke) is not bool captured ||
+            SmokeCount?.GetValue(smoke) is not int count || SmokeDisabledUntil?.GetValue(smoke) is not float disabledUntil ||
+            SmokePreviousTime?.GetValue(smoke) is not float previousTime || SmokeExplosions?.GetValue(smoke) is not List<(Vector3 Center, float Time)> explosions)
+            return false;
+
+        state = new SmokeState(available, captured, count, disabledUntil, previousTime, explosions);
+        return true;
+    }
+
+    private static bool Same(float a, float b) => BitConverter.SingleToInt32Bits(a) == BitConverter.SingleToInt32Bits(b);
+
+    private static bool Same((Vector3 Center, float Time) a, (Vector3 Center, float Time) b) =>
+        Same(a.Center.X, b.Center.X) && Same(a.Center.Y, b.Center.Y) && Same(a.Center.Z, b.Center.Z) && Same(a.Time, b.Time);
+
+    private static string Entry((Vector3 Center, float Time) e) =>
+        string.Create(CultureInfo.InvariantCulture, $"({e.Center.X:R},{e.Center.Y:R},{e.Center.Z:R})@{e.Time:R}");
+
+    private readonly record struct SmokeState(bool Available, bool Captured, int Count, float DisabledUntil, float PreviousTime, List<(Vector3 Center, float Time)> Explosions)
+    {
+        public string Describe() => string.Create(CultureInfo.InvariantCulture,
+            $"available={(Available ? 1 : 0)}/captured={(Captured ? 1 : 0)}/volumes={Count}/disabled_until={DisabledUntil:R}/previous_time={PreviousTime:R}/explosions={Explosions.Count}");
+    }
 
     /// <summary>"1", "0", or "?" when the flag could not be read.</summary>
     public static string Flag(bool? value) => value switch { true => "1", false => "0", null => "?" };
