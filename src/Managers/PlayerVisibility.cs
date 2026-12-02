@@ -236,10 +236,25 @@ internal sealed class PlayerVisibility
             if (!owners.TryGetValue(ownerHandle.EntityIndex, out var owner) || !ownerHandle.IsValid)
                 continue;
 
-            if (entity != owner.Pawn) owner.Entities.Add(entity);
+            if (entity != owner.Pawn && !HoldsReference(owner.Entities, entity)) owner.Entities.Add(entity);
         }
 
         Perf.Stop(PerfSection.Equipment, started, PerfCounter.Walked, walked);
+    }
+
+    // A held weapon is already in the bundle as the same SwiftlyS2 table object (MyWeapons' CHandle.Value returns the
+    // entity table's object). Every consumer of the bundle applies per-object tests and set semantics (Any, Contains,
+    // HoldsAddress, the idempotent Withhold), so a second reference to the same object changes no result. Reference
+    // equality only: CEntityInstance's Equals compares addresses and costs SwiftlyS2 calls.
+    private static bool HoldsReference(List<CEntityInstance> entities, CEntityInstance entity)
+    {
+        for (int i = 0; i < entities.Count; i++)
+        {
+            if (ReferenceEquals(entities[i], entity))
+                return true;
+        }
+
+        return false;
     }
 
     private static bool CollectChildren(CGameSceneNode? node, List<CEntityInstance> entities, HashSet<nint> seen, int depth)
