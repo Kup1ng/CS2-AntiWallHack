@@ -122,17 +122,17 @@ public sealed partial class Plugin : BasePlugin
                 continue;
 
             long hidden = Perf.Start();
-            var entities = visibility.GetHidden(slot, tick);
+            bool filtered = visibility.TryGetHidden(slot, tick, out var indices);
             Perf.Stop(PerfSection.Hidden, hidden);
-            if (entities == null)
+            if (!filtered)
                 continue;
 
             long withhold = Perf.Start();
             int withheld = 0;
 
-            foreach (var entity in entities)
+            foreach (int index in indices)
             {
-                if (entity.IsValid && TransmitMask.Withhold((uint*)primary, (uint*)suppressed, (int)entity.Index))
+                if (TransmitMask.Withhold((uint*)primary, (uint*)suppressed, index))
                     withheld++;
             }
 

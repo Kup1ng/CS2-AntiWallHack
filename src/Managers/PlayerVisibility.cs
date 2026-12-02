@@ -16,7 +16,12 @@ internal sealed class PlayerVisibility
     // index to snapshot map of CollectOwnedEquipment; each is cleared before use.
     private readonly HashSet<nint> seen = new();
     private readonly Dictionary<uint, PlayerSnapshot> owners = new();
-    private readonly List<CEntityInstance>[] hidden = Enumerable.Range(0, 64) .Select(_ => new List<CEntityInstance>()).ToArray();
+    // TryGetHidden's output: unique entity indices (below EntityLimit, so it never overflows), deduplicated with a
+    // per-call stamp; and Bundle's scratch list of the addresses already tested.
+    private readonly int[] outIndices = new int[TransmitMask.EntityLimit];
+    private readonly int[] outStamp = new int[TransmitMask.EntityLimit];
+    private int stamp;
+    private nint[] bundleAddresses = new nint[16];
 
     private readonly bool[] evaluated = new bool[64];
     private readonly PairVisibility pairs = new();
@@ -53,9 +58,6 @@ internal sealed class PlayerVisibility
         pairs.Reset();
         Array.Clear(evaluated);
 
-        foreach (var row in hidden)
-            row.Clear();
-
         sight.Reset();
 
         HiddenPairs = 0;
@@ -79,9 +81,6 @@ internal sealed class PlayerVisibility
 
         Array.Clear(players);
         Array.Clear(evaluated);
-
-        foreach (var row in hidden)
-            row.Clear();
 
         pairs.BeginTick();
         sight.BeginTick();
@@ -395,35 +394,114 @@ internal sealed class PlayerVisibility
         return value;
     }
 
-    // Build masks only after every recipient has had its ordinary evaluation.
-    public List<CEntityInstance>? GetHidden(int slot, int tick)
+    // A target's withheld entity indices, built once per pass. Upstream accepted a hidden target iff
+    // Live(target) && !target.Entities.Any(e => !e.IsValid || e.Index == 0 || e.Index >= EntityLimit), for every recipient
+    // it was hidden from, and then withheld (int)e.Index of every entity (guarded by e.IsValid, true for an accepted
+    // bundle). IsValid and Index have one implementation (CEntityInstanceImpl) and are pure functions of the entity's
+    // Address, SwiftlyS2's entity table and entity memory, none of which change within a pass (Withhold writes only the
+    // transmit bitmaps), so the verdict is the same for every recipient, an entity repeating an earlier entity's
+    // Address repeats its test result and index, and each index is read once.
+    private bool Bundle(PlayerSnapshot target)
     {
+        if (target.BundlePass == pass)
+            return target.BundleOk;
+
+        target.BundlePass = pass;
+        target.BundleOk = false;
+        target.BundleCount = 0;
+
+        if (!Live(target))
+            return false;
+
+        var entities = target.Entities;
+
+        if (bundleAddresses.Length < entities.Count)
+            bundleAddresses = new nint[Math.Max(entities.Count, bundleAddresses.Length * 2)];
+
+        if (target.BundleIndices.Length < entities.Count)
+            target.BundleIndices = new int[Math.Max(entities.Count, target.BundleIndices.Length * 2)];
+
+        int addresses = 0;
+
+        for (int i = 0; i < entities.Count; i++)
+        {
+            var entity = entities[i];
+            nint address = entity.Address;
+            bool repeated = false;
+
+            for (int j = 0; j < addresses && !repeated; j++)
+                repeated = bundleAddresses[j] == address;
+
+            if (repeated)
+                continue;
+
+            bundleAddresses[addresses++] = address;
+
+            if (!entity.IsValid)
+                return false;
+
+            uint index = entity.Index;
+
+            if (index == 0 || index >= TransmitMask.EntityLimit)
+                return false;
+
+            target.BundleIndices[target.BundleCount++] = (int)index;
+        }
+
+        target.BundleOk = true;
+        return true;
+    }
+
+    // Build masks only after every recipient has had its ordinary evaluation. False where upstream's GetHidden returned
+    // null; otherwise the entity indices to withhold from this recipient, each once (Withhold is idempotent per index
+    // and commutes across indices, so the masks and the withheld count equal upstream's per-entity loop). The span is
+    // valid until the next call.
+    public bool TryGetHidden(int slot, int tick, out ReadOnlySpan<int> indices)
+    {
+        indices = default;
         var viewer = players[slot];
 
         if (!Eligible(viewer) || !evaluated[slot])
         {
-            return null;
+            return false;
         }
 
-        var result = hidden[slot];
-        result.Clear();
+        if (++stamp == 0)
+        {
+            Array.Clear(outStamp);
+            stamp = 1;
+        }
+
+        int count = 0;
 
         for (int other = 0; other < 64; other++)
         {
             var target = players[other];
 
-            if (target == null || target.Team == viewer!.Team || !pairs.Hidden(slot, other, tick) ||
-                !Live(target) || target.Entities.Any(entity => !entity.IsValid || entity.Index == 0 || entity.Index >= TransmitMask.EntityLimit))
+            if (target == null || target.Team == viewer!.Team || !pairs.Hidden(slot, other, tick) || !Bundle(target))
             {
                 continue;
             }
 
-            result.AddRange(target.Entities);
+            var bundle = target.BundleIndices;
+
+            for (int i = 0; i < target.BundleCount; i++)
+            {
+                int index = bundle[i];
+
+                if (outStamp[index] != stamp)
+                {
+                    outStamp[index] = stamp;
+                    outIndices[count++] = index;
+                }
+            }
+
             HiddenPairs++;
             Perf.Count(PerfCounter.HiddenPairs);
         }
 
-        return result;
+        indices = new ReadOnlySpan<int>(outIndices, 0, count);
+        return true;
     }
 }
 

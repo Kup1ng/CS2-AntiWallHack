@@ -40,6 +40,13 @@ internal sealed class PlayerSnapshot
     public long WorldPass;
     public bool WorldHolds;
 
+    // PlayerVisibility.Bundle's result for this snapshot, valid only while BundlePass is the current pass: whether it
+    // may be withheld, and its entity indices (BundleIndices[0..BundleCount), one per distinct entity address).
+    public long BundlePass;
+    public bool BundleOk;
+    public int[] BundleIndices = new int[16];
+    public int BundleCount;
+
     public void Build(IPlayer player, CCSPlayerPawn pawn, Vector origin, Vector eye, Vector mins, Vector maxs, Vector velocity, QAngle angles, byte team, int slot, uint pawnIndex, ulong buttons)
     {
         Player = player;
@@ -65,5 +72,8 @@ internal sealed class PlayerSnapshot
         WorldKey = null;
         WorldPass = 0;
         WorldHolds = false;
+        BundlePass = 0;
+        BundleOk = false;
+        BundleCount = 0;
     }
 }
