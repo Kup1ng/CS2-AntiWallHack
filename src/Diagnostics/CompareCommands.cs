@@ -25,9 +25,15 @@ public sealed partial class Plugin
                     return;
                 }
 
+                if (visibility == null)
+                {
+                    context.Reply("[awh-compare] could not start: the filter is not loaded.");
+                    return;
+                }
+
                 try
                 {
-                    compare = new CompareHarness(Core, config);
+                    compare = new CompareHarness(Core, config, visibility);
                 }
                 catch (Exception error)
                 {

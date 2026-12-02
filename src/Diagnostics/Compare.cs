@@ -30,6 +30,10 @@ internal sealed class CompareHarness : IHiddenSink
     private readonly ILogger logger;
     private readonly Reference.PlayerVisibility reference;
 
+    // Both pipelines' SmokeManagers (readonly fields all the way down, so fixed for the harness's life); null if unreadable.
+    private readonly SmokeManager? realSmoke;
+    private readonly SmokeManager? refSmoke;
+
     // The real pass's TryGetHidden results, in call order (one per recipient, at most 64).
     private readonly int[] capturedSlot = new int[64];
     private readonly bool[] capturedFiltered = new bool[64];
@@ -60,11 +64,13 @@ internal sealed class CompareHarness : IHiddenSink
     private long nextReport;
 
     /// <summary>Creates the upstream reference with its own state (snapshots, pairs, trace budget, smoke).</summary>
-    public CompareHarness(ISwiftlyCore core, Config settings)
+    public CompareHarness(ISwiftlyCore core, Config settings, PlayerVisibility real)
     {
         this.core = core;
         logger = core.Logger;
         reference = new Reference.PlayerVisibility(core, settings);
+        realSmoke = CompareProbe.Smoke(real);
+        refSmoke = CompareProbe.Smoke(reference);
         onTime = core.Engine.GlobalVars.CurrentTime;
         nextReport = Stopwatch.GetTimestamp() + ReportSeconds * Stopwatch.Frequency;
     }
@@ -250,12 +256,17 @@ internal sealed class CompareHarness : IHiddenSink
             return;
 
         nextReport = Stopwatch.GetTimestamp() + ReportSeconds * Stopwatch.Frequency;
-        logger.LogInformation("{Message}", "[awh-compare] " + window.Format(armed) + " | since on: " + total.Format(armed));
+        logger.LogInformation("{Message}", "[awh-compare] " + window.Format(armed) + " " + SmokeLabel() + " | since on: " + total.Format(armed));
         window = default;
     }
 
     /// <summary>The running totals since 'on'.</summary>
-    public string Status() => "[awh-compare] since on: " + total.Format(armed) + (selftestPending ? " selftest=pending" : "");
+    public string Status() => "[awh-compare] since on: " + total.Format(armed) + " " + SmokeLabel() + (selftestPending ? " selftest=pending" : "");
+
+    // smoke=<fork>/<upstream>: SmokeManager.available on each side right now (1 on, 0 off, ? unreadable). With 0/0 the
+    // smoke path (IsSmokeHidden, SmokeManager) is not exercised at all, so a clean run says nothing about smoke.
+    private string SmokeLabel() =>
+        "smoke=" + CompareProbe.Flag(CompareProbe.SmokeOn(realSmoke)) + "/" + CompareProbe.Flag(CompareProbe.SmokeOn(refSmoke));
 
     private void Prepare(VisibilityMap map)
     {
@@ -306,6 +317,10 @@ internal sealed class CompareHarness : IHiddenSink
             total.Skipped++;
             return;
         }
+
+        // Smoke coverage: the fork's smoke check had at least one active smoke volume on this tick.
+        if (CompareProbe.SmokeVolumes(realSmoke) > 0)
+            pass.SmokePasses = 1;
 
         window.Add(pass);
         total.Add(pass);
@@ -487,7 +502,7 @@ internal sealed class CompareHarness : IHiddenSink
 
     private struct Counts
     {
-        public long Passes, Skipped, Recipients, PairsNew, PairsOld, Both, OnlyNew, OnlyOld, StatusDiff, RefErrors;
+        public long Passes, Skipped, Recipients, PairsNew, PairsOld, Both, OnlyNew, OnlyOld, StatusDiff, RefErrors, SmokePasses;
 
         public void Add(in Counts pass)
         {
@@ -499,9 +514,10 @@ internal sealed class CompareHarness : IHiddenSink
             OnlyNew += pass.OnlyNew;
             OnlyOld += pass.OnlyOld;
             StatusDiff += pass.StatusDiff;
+            SmokePasses += pass.SmokePasses;
         }
 
         public readonly string Format(bool armed) => string.Create(CultureInfo.InvariantCulture,
-            $"passes={Passes} recipients={Recipients} pairs_hidden={PairsNew}/{PairsOld} entities_both={Both} only_new={OnlyNew} only_old={OnlyOld} status_diff={StatusDiff} ref_errors={RefErrors} armed={(armed ? 1 : 0)} unarmed_passes={Skipped}");
+            $"passes={Passes} recipients={Recipients} pairs_hidden={PairsNew}/{PairsOld} entities_both={Both} only_new={OnlyNew} only_old={OnlyOld} status_diff={StatusDiff} ref_errors={RefErrors} smoke_passes={SmokePasses} armed={(armed ? 1 : 0)} unarmed_passes={Skipped}");
     }
 }
