@@ -112,7 +112,9 @@ internal sealed class LineOfSight
 
     public DirectVisibility Check(PlayerSnapshot viewer, PlayerSnapshot target, VisibilityMap map)
     {
+        long prepared = Perf.Start();
         PrepareViewer(viewer, map);
+        Perf.Stop(PerfSection.Prepare, prepared);
 
         if (map.Blocked(viewer.Cell, viewer.PeekCell, target.Cell))
         {
@@ -120,6 +122,7 @@ internal sealed class LineOfSight
             return DirectVisibility.Hidden;
         }
 
+        long ignoring = Perf.Start();
         trace.EntitiesToIgnore.Clear();
 
         trace.EntitiesToIgnore.AddRange(viewer.Entities);
@@ -129,6 +132,7 @@ internal sealed class LineOfSight
         
         trace.OwnersToIgnore.Add(viewer.Pawn);
         trace.OwnersToIgnore.Add(target.Pawn);
+        Perf.Stop(PerfSection.Ignore, ignoring);
 
         int viewerSlot = viewer.Player.PlayerID;
         int targetSlot = target.Player.PlayerID;
@@ -197,7 +201,11 @@ internal sealed class LineOfSight
                 return DirectVisibility.Visible;
             }
 
-            if (hit.Entity is { } entity && (!IsOccluder(entity) || trace.EntitiesToIgnore.Any(ignored => ignored.Address == entity.Address)))
+            long tested = Perf.Start();
+            bool unknownHit = hit.Entity is { } entity && (!IsOccluder(entity) || trace.EntitiesToIgnore.Any(ignored => ignored.Address == entity.Address));
+            Perf.Stop(PerfSection.HitEntity, tested);
+
+            if (unknownHit)
             {
                 return DirectVisibility.Unknown;
             }

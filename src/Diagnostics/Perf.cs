@@ -20,6 +20,9 @@ internal enum PerfSection
     Check,       // LineOfSight.Check (inside Evaluate)
     Trace,       // TraceShapeLine calls (inside Check)
     Smoke,       // IsSmokeHidden (inside Check)
+    Prepare,     // PrepareViewer called from Check (inside Check; its trace is also in Trace)
+    Ignore,      // EntitiesToIgnore/OwnersToIgnore setup in Check (inside Check)
+    HitEntity,   // the occluded hit's entity test (IsOccluder + EntitiesToIgnore.Any, inside Check)
     Hidden,      // GetHidden calls
     Withhold,    // the TransmitMask.Withhold loops
     GameTick,    // OnTick handler
@@ -51,7 +54,7 @@ internal static class Perf
 {
     public static bool Enabled;
 
-    private static readonly string[] SectionNames = ["cs2", "transmit", "gate", "begin", "snapshot", "scene", "weapons", "equipment", "evaluate", "check", "trace", "smoke", "hidden", "withhold", "ontick", "world"];
+    private static readonly string[] SectionNames = ["cs2", "transmit", "gate", "begin", "snapshot", "scene", "weapons", "equipment", "evaluate", "check", "trace", "smoke", "prepare", "ignore", "hitent", "hidden", "withhold", "ontick", "world"];
     private static readonly string[] CounterNames = ["recipients", "frame_ticks", "players", "walked", "viewers", "queried", "held", "vis_blocked", "check_hidden", "filter_calls", "hidden_pairs", "withheld", "alloc_b"];
     private static readonly PerfSection[] CalledSections = [PerfSection.Transmit, PerfSection.Check, PerfSection.Trace];
     private const long ReportSeconds = 5;
