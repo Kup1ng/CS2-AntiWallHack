@@ -28,7 +28,8 @@ internal enum PerfSection
     IgnoreLoop,  // the same test as a plain for loop over the list (measurement only, inside HitEntity)
     AddressRead, // one Address read of the hit entity (measurement only, inside HitEntity)
     SmokeCapture,// SmokeManager.Capture: reading and decoding every smoke volume (inside Smoke, once per tick)
-    SmokeWalk,   // SmokeOcclusion.Contribution voxel walks (inside Smoke)
+    SmokeWalk,   // SmokeOcclusion.Contribution voxel walks (inside SmokeLine)
+    SmokeLine,   // SmokeManager.IsBlocked after the tick's Capture: the per-line loop over volumes (inside Smoke)
     Hidden,      // TryGetHidden calls (OnTransmit's recipients; in tick-driven mode, MeasureHiddenForBots' bot slots)
     Withhold,    // the TransmitMask.Withhold loops
     GameTick,    // OnTick handler
@@ -67,7 +68,7 @@ internal static class Perf
 {
     public static bool Enabled;
 
-    private static readonly string[] SectionNames = ["cs2", "transmit", "gate", "begin", "snapshot", "scene", "weapons", "equipment", "evaluate", "check", "trace", "smoke", "prepare", "ignore", "hitent", "occluder", "ignscan", "ignloop", "addr", "smkcap", "smkwalk", "hidden", "withhold", "ontick", "world"];
+    private static readonly string[] SectionNames = ["cs2", "transmit", "gate", "begin", "snapshot", "scene", "weapons", "equipment", "evaluate", "check", "trace", "smoke", "prepare", "ignore", "hitent", "occluder", "ignscan", "ignloop", "addr", "smkcap", "smkwalk", "smkline", "hidden", "withhold", "ontick", "world"];
     private static readonly string[] CounterNames = ["recipients", "frame_ticks", "players", "walked", "viewers", "queried", "held", "vis_blocked", "check_hidden", "filter_calls", "hidden_pairs", "withheld", "alloc_b", "ign_len", "hit_tests", "world_hits", "live_evals", "smk_lines", "smk_walks", "smk_vols"];
     private static readonly PerfSection[] CalledSections = [PerfSection.Transmit, PerfSection.Check, PerfSection.Trace];
     private const long ReportSeconds = 5;

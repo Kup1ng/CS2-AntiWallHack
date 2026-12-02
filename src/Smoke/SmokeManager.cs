@@ -163,7 +163,13 @@ internal sealed class SmokeManager
         if (!available || !settings.SmokeOcclusion || !float.IsFinite(prediction)) return false;
         if (!captured) Capture();
         Perf.Count(PerfCounter.SmokeLines);
+        long line = Perf.Start();
+        try { return IsBlockedLine(start, end, prediction); }
+        finally { Perf.Stop(PerfSection.SmokeLine, line); }
+    }
 
+    private bool IsBlockedLine(Vector3 start, Vector3 end, float prediction)
+    {
         float total = 0;
 
         for (int i = 0; i < count; i++)

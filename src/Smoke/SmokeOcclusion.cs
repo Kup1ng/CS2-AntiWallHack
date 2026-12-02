@@ -16,6 +16,12 @@ internal sealed class SmokeVolume
     // below 0.1 changes nothing in the walk, so a clear block's cells are not loaded at all.
     public readonly float[] Cell = new float[32768];
     public readonly ulong[] Blocks = new ulong[8];
+
+    // Fork (speed): world-space box around every block with a cell above 0.1, one cell wider on each side (Prepare).
+    // A line that misses it visits no such cell, so the walk would return 0; Contribution returns 0 without walking.
+    // Empty when no cell is above 0.1 (OccupiedMin > OccupiedMax).
+    public Vector3 OccupiedMin;
+    public Vector3 OccupiedMax;
 }
 
 internal static class SmokeOcclusion
@@ -63,6 +69,59 @@ internal static class SmokeOcclusion
             if (cell > 0.1f)
                 blocks[i >> 12] |= 1UL << ((i >> 6) & 63);
         }
+
+        // Block b (Morton index >> 6) covers cells 4 * (bx, by, bz) to + 3, its coordinates interleaved in b's 9 bits.
+        int lowX = 8, lowY = 8, lowZ = 8, highX = -1, highY = -1, highZ = -1;
+
+        for (int b = 0; b < 512; b++)
+        {
+            if ((blocks[b >> 6] & (1UL << (b & 63))) == 0)
+                continue;
+
+            int bx = (b & 1) | ((b >> 2) & 2) | ((b >> 4) & 4);
+            int by = ((b >> 1) & 1) | ((b >> 3) & 2) | ((b >> 5) & 4);
+            int bz = ((b >> 2) & 1) | ((b >> 4) & 2) | ((b >> 6) & 4);
+            lowX = Math.Min(lowX, bx); lowY = Math.Min(lowY, by); lowZ = Math.Min(lowZ, bz);
+            highX = Math.Max(highX, bx); highY = Math.Max(highY, by); highZ = Math.Max(highZ, bz);
+        }
+
+        var minimum = volume.Center - new Vector3(320);
+
+        if (highX < 0)
+        {
+            volume.OccupiedMin = new Vector3(1);
+            volume.OccupiedMax = new Vector3(-1);
+            return;
+        }
+
+        // Cells (4 * low - 1) to (4 * high + 4) inclusive: one cell of margin covers the walk's clamped start cell and
+        // rounding at cell edges.
+        volume.OccupiedMin = minimum + new Vector3(lowX * 4 - 1, lowY * 4 - 1, lowZ * 4 - 1) * 20;
+        volume.OccupiedMax = minimum + new Vector3(highX * 4 + 5, highY * 4 + 5, highZ * 4 + 5) * 20;
+    }
+
+    // True when the segment origin + direction * [entry, exit] meets the box (slab test, as Clip).
+    private static bool Touches(Vector3 low, Vector3 high, Vector3 origin, Vector3 direction, float entry, float exit)
+    {
+        if (low.X > high.X)
+            return false;
+
+        for (int axis = 0; axis < 3; axis++)
+        {
+            float lo = low[axis], hi = high[axis];
+            float d = direction[axis], p = origin[axis];
+
+            if (MathF.Abs(d) < 1e-7f) { if (p < lo || p > hi) return false; continue; }
+            float a = (lo - p) / d, b = (hi - p) / d;
+
+            entry = MathF.Max(entry, MathF.Min(a, b));
+            exit = MathF.Min(exit, MathF.Max(a, b));
+
+            if (entry > exit) 
+                return false;
+        }
+
+        return true;
     }
 
     private static float Smooth(float x) { x = Math.Clamp(x, 0, 1); return x * x * (3 - 2 * x); }
@@ -105,6 +164,9 @@ internal static class SmokeOcclusion
         float scale = AgeScale(volume.Age + MathF.Max(advance, 0));
 
         if (scale <= 0 || direction.LengthSquared() < 1e-8f || !Clip(volume.Center, origin, direction, out float entry, out float exit)) return 0;
+
+        // No cell above 0.1 near the segment: upstream's walk would end with accumulated == 0 and return 0 * scale.
+        if (!Touches(volume.OccupiedMin, volume.OccupiedMax, origin, direction, entry, exit)) return 0;
 
         var minimum = volume.Center - new Vector3(320);
 
