@@ -66,6 +66,7 @@ internal sealed class PlayerVisibility
     public void BeginFrame(int tick, VisibilityMap map)
     {
         pass++;
+        sight.Pass = pass;
 
         if (frameTick == tick)
             return;

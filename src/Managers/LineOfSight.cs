@@ -50,6 +50,25 @@ internal sealed class LineOfSight
     // Whether this Check's ignore list holds the world's address (set once per Check, not per trace).
     private bool worldIgnored;
 
+    // PlayerVisibility's pass (one per OnTransmit or DriveFromTick invocation), set by BeginFrame.
+    public long Pass { get; set; }
+
+    // Whether a snapshot's entities hold the world's address, computed once per snapshot per pass. The ignore list is
+    // exactly viewer.Entities + target.Entities, so it holds the address iff either part does. Entities lists are only
+    // written in BeginFrame, and within a pass no code re-points their wrappers (only BeginFrame's scene walk reads the
+    // scene-node Owner wrappers), so each element's Address is fixed for the pass. A different world object recomputes.
+    private bool HoldsWorld(PlayerSnapshot snapshot, CEntityInstance current)
+    {
+        if (snapshot.WorldPass != Pass || !ReferenceEquals(snapshot.WorldKey, current))
+        {
+            snapshot.WorldHolds = HoldsAddress(snapshot.Entities, current.Address);
+            snapshot.WorldKey = current;
+            snapshot.WorldPass = Pass;
+        }
+
+        return snapshot.WorldHolds;
+    }
+
     private static bool HoldsAddress(List<CEntityInstance> entities, nint address)
     {
         for (int i = 0; i < entities.Count; i++)
@@ -156,7 +175,7 @@ internal sealed class LineOfSight
         trace.OwnersToIgnore.Add(target.Pawn);
         Perf.Stop(PerfSection.Ignore, ignoring);
         Perf.Count(PerfCounter.IgnoreLength, trace.EntitiesToIgnore.Count);
-        worldIgnored = world != null && HoldsAddress(trace.EntitiesToIgnore, world.Address);
+        worldIgnored = world != null && (HoldsWorld(viewer, world) || HoldsWorld(target, world));
 
         int viewerSlot = viewer.Slot;
         int targetSlot = target.Slot;

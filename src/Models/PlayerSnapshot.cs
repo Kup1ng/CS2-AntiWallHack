@@ -34,6 +34,12 @@ internal sealed class PlayerSnapshot
     public long LivePass;
     public bool LiveValue;
 
+    // Whether Entities holds the address of LineOfSight's world entity WorldKey, valid only while WorldPass is the
+    // current pass and WorldKey is still the cached world.
+    public CEntityInstance? WorldKey;
+    public long WorldPass;
+    public bool WorldHolds;
+
     public void Build(IPlayer player, CCSPlayerPawn pawn, Vector origin, Vector eye, Vector mins, Vector maxs, Vector velocity, QAngle angles, byte team, int slot, uint pawnIndex, ulong buttons)
     {
         Player = player;
@@ -56,5 +62,8 @@ internal sealed class PlayerSnapshot
         Complete = true;
         LivePass = 0;
         LiveValue = false;
+        WorldKey = null;
+        WorldPass = 0;
+        WorldHolds = false;
     }
 }
