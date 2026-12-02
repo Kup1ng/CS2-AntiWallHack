@@ -237,7 +237,21 @@ internal sealed class PlayerVisibility
         return 0;
     }
 
-    private static bool Eligible(PlayerSnapshot? viewer) => viewer != null && Live(viewer.Player, viewer.Pawn) && !viewer.Player.IsFakeClient && !viewer.Player.ServerSideClient.IsHLTV && viewer.Player.ServerSideClient.DeltaTick >= 0;
+    // TestSwitches.BotViewers (test only) also admits bots, which may never ack a snapshot.
+    private static bool Eligible(PlayerSnapshot? viewer) => viewer != null && Live(viewer.Player, viewer.Pawn) && (!viewer.Player.IsFakeClient || TestSwitches.BotViewers) && !viewer.Player.ServerSideClient.IsHLTV && (viewer.Player.ServerSideClient.DeltaTick >= 0 || (TestSwitches.BotViewers && viewer.Player.IsFakeClient));
+
+    // Test only: bots may get no CheckTransmit info of their own, so evaluate them as viewers here
+    // to load the checks without humans. Nothing is withheld from a bot without an info.
+    public void EvaluateBots(int tick, VisibilityMap map)
+    {
+        for (int slot = 0; slot < 64; slot++)
+        {
+            if (players[slot] is { } bot && bot.Player.IsFakeClient)
+            {
+                EvaluateViewer(slot, tick, map);
+            }
+        }
+    }
 
     public void EvaluateViewer(int slot, int tick, VisibilityMap map)
     {

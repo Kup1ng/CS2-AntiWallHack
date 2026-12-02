@@ -190,7 +190,7 @@ internal static class Perf
         var line = new StringBuilder(1024);
         var culture = CultureInfo.InvariantCulture;
 
-        line.Append(culture, $"[AntiWallHack][perf] window={seconds:F1}s ticks={ticks} ({ticks * perSecond:F1}/s) tx_calls={transmits} ({transmits * perSecond:F1}/s) collecting={(Enabled ? 1 : 0)}");
+        line.Append(culture, $"[AntiWallHack][perf] window={seconds:F1}s ticks={ticks} ({ticks * perSecond:F1}/s) tx_calls={transmits} ({transmits * perSecond:F1}/s) bot_viewers={(TestSwitches.BotViewers ? 1 : 0)} collecting={(Enabled ? 1 : 0)}");
         line.Append(" | us/tick avg/max:");
 
         for (int i = 0; i < (int)PerfSection.Count; i++)

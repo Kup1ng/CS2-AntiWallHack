@@ -10,6 +10,7 @@ public sealed partial class Plugin
     {
         // Raw names: the server console types them without SwiftlyS2's sw_ prefix.
         commands.Add(Core.Command.RegisterCommand("awh_perf", OnPerfCommand, true));
+        commands.Add(Core.Command.RegisterCommand("awh_test_bot_viewers", OnBotViewersCommand, true));
     }
 
     private void UnregisterCommands()
@@ -19,6 +20,7 @@ public sealed partial class Plugin
 
         commands.Clear();
         Perf.End();
+        TestSwitches.BotViewers = false;
     }
 
     private static string Argument(ICommandContext context) => context.Args.Length > 0 ? context.Args[0].Trim().Trim('"').ToLowerInvariant() : "";
@@ -48,5 +50,33 @@ public sealed partial class Plugin
                 context.Reply($"[AntiWallHack][perf] usage: awh_perf on|off|once (collecting={(Perf.Enabled ? 1 : 0)})");
                 break;
         }
+    }
+
+    private void OnBotViewersCommand(ICommandContext context)
+    {
+        if (context.IsSentByPlayer)
+        {
+            context.Reply("[AntiWallHack] awh_test_bot_viewers is a server console command.");
+            return;
+        }
+
+        switch (Argument(context))
+        {
+            case "1":
+                TestSwitches.BotViewers = true;
+                visibility?.Reset();
+                break;
+            case "0":
+                TestSwitches.BotViewers = false;
+                visibility?.Reset();
+                break;
+            case "":
+                break;
+            default:
+                context.Reply("[AntiWallHack] usage: awh_test_bot_viewers 1|0 (test only, not saved)");
+                return;
+        }
+
+        context.Reply($"[AntiWallHack] awh_test_bot_viewers {(TestSwitches.BotViewers ? 1 : 0)} (test only, not saved)");
     }
 }

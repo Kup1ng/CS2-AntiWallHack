@@ -109,6 +109,9 @@ public sealed partial class Plugin : BasePlugin
             }
         }
 
+        if (TestSwitches.BotViewers)
+            visibility.EvaluateBots(tick, map);
+
         Perf.Stop(PerfSection.Evaluate, evaluate);
 
         for (int i = 0; i < count; i++)
