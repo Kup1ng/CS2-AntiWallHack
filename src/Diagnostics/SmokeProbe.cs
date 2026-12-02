@@ -27,10 +27,32 @@ public sealed partial class Plugin
 
         try
         {
-            if (Argument(context) == "spawn")
-                SpawnProbeSmoke();
-            else
-                ProbeSmokes();
+            var args = context.Args.Select(a => a.Trim().Trim('"').ToLowerInvariant()).ToArray();
+
+            switch (args.Length > 0 ? args[0] : "")
+            {
+                case "spawn":
+                    SpawnProbeSmoke();
+                    break;
+                case "check" when args.Length > 1 && args[1] == "on":
+                    SmokeCheck.Reset();
+                    SmokeCheck.On = true;
+                    Core.Logger.LogInformation("[awh-smoke] check on: every smoke walk is compared with upstream's");
+                    break;
+                case "check" when args.Length > 1 && args[1] == "off":
+                    SmokeCheck.On = false;
+                    Core.Logger.LogInformation("[awh-smoke] check off: walks={Calls} mismatches={Mismatches}", SmokeCheck.Calls, SmokeCheck.Mismatches);
+                    break;
+                case "check":
+                    Core.Logger.LogInformation("[awh-smoke] check {On}: walks={Calls} mismatches={Mismatches}", SmokeCheck.On ? "on" : "off", SmokeCheck.Calls, SmokeCheck.Mismatches);
+                    break;
+                case "sweep":
+                    SweepSmokes(args.Length > 1 && int.TryParse(args[1], out int lines) ? Math.Clamp(lines, 1, 1000000) : 200000);
+                    break;
+                default:
+                    ProbeSmokes();
+                    break;
+            }
         }
         catch (Exception error)
         {
@@ -146,9 +168,11 @@ public sealed partial class Plugin
         var read = SmokeSnapshotReader.Read(address, offset, now, centre, expectedStart, volume, frame);
         if (read != SmokeRead.Ok)
         {
-            Core.Logger.LogInformation("[awh-smoke]   {Label} (+{Offset}): rejected by SmokeSnapshotReader ({Read})", label, offset, read);
+            Core.Logger.LogInformation("[awh-smoke]   {Label} (+{Offset}): rejected by SmokeSnapshotReader ({Read}, {Check})", label, offset, read, SmokeSnapshotReader.LastMismatch);
             return;
         }
+
+        SmokeOcclusion.Prepare(volume);
 
         int dense = 0, opaque = 0, both = 0, opaqueOnly = 0, denseOnly = 0;
         float max = 0, sum = 0;
@@ -196,7 +220,73 @@ public sealed partial class Plugin
         foreach (var line in lines)
         {
             float contribution = SmokeOcclusion.Contribution(volume, line.From, line.To, 0);
-            Core.Logger.LogInformation("[awh-smoke]   line {Name}: contribution {C:F2} -> {Verdict}", line.Name, contribution, contribution >= 0.2f ? "blocked" : "clear");
+            float upstream = SmokeOcclusion.ContributionUpstream(volume, line.From, line.To, 0);
+            Core.Logger.LogInformation("[awh-smoke]   line {Name}: contribution {C:F2} (upstream {U:F2}) -> {Verdict}", line.Name, contribution, upstream, contribution >= 0.2f ? "blocked" : "clear");
         }
+    }
+
+    // Every live smoke: `lines` deterministic pseudo-random sight lines through and around its 640-unit box (ends up to
+    // 500 units outside it, some vertical or axis-parallel, advances 0 to 0.5 s), each walked by the fast and by
+    // upstream's Contribution; the two floats must be bit-identical. Also times both walks.
+    private void SweepSmokes(int lines)
+    {
+        float now = Core.Engine.GlobalVars.CurrentTime;
+        var volume = new SmokeVolume();
+        var frame = new byte[SmokeSnapshotReader.FrameBytes];
+        int smokes = 0;
+
+        foreach (var smoke in Core.EntitySystem.GetAllEntitiesByClass<CSmokeGrenadeProjectile>())
+        {
+            if (!smoke.IsValid || !smoke.DidSmokeEffect)
+                continue;
+
+            Vector det = smoke.SmokeDetonationPos;
+            var centre = new Vector3(det.X, det.Y, det.Z);
+
+            if (SmokeSnapshotReader.Read(smoke.Address, SmokeCompatibility.LinuxVolumeOffset, now, centre, smoke.SmokeEffectTickBegin / 64f, volume, frame) != SmokeRead.Ok)
+                continue;
+
+            smokes++;
+            SmokeOcclusion.Prepare(volume);
+            var random = new Random(12345 + smokes);
+            long mismatches = 0, blocked = 0, nonzero = 0;
+            long fastTicks = 0, upstreamTicks = 0;
+            Vector3 Point() => volume.Center + new Vector3(random.NextSingle() * 1640 - 820, random.NextSingle() * 1640 - 820, random.NextSingle() * 1640 - 820);
+
+            for (int i = 0; i < lines; i++)
+            {
+                Vector3 a = Point(), b = Point();
+                switch (i % 8)
+                {
+                    case 5: b = new Vector3(a.X, a.Y, b.Z); break;
+                    case 6: b = new Vector3(b.X, a.Y, a.Z); break;
+                    case 7: b = new Vector3(a.X, b.Y, a.Z); break;
+                }
+
+                float advance = (i % 3) switch { 0 => 0, 1 => 0.25f, _ => random.NextSingle() * 0.5f };
+                long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                float fast = SmokeOcclusion.Contribution(volume, a, b, advance);
+                long t1 = System.Diagnostics.Stopwatch.GetTimestamp();
+                float upstream = SmokeOcclusion.ContributionUpstream(volume, a, b, advance);
+                long t2 = System.Diagnostics.Stopwatch.GetTimestamp();
+                fastTicks += t1 - t0;
+                upstreamTicks += t2 - t1;
+
+                if (BitConverter.SingleToInt32Bits(fast) != BitConverter.SingleToInt32Bits(upstream))
+                {
+                    if (mismatches++ < 5)
+                        Core.Logger.LogWarning("[awh-smoke] sweep mismatch: fast {F:R} upstream {U:R} line ({Ax} {Ay} {Az}) -> ({Bx} {By} {Bz}) advance {Adv:R}", fast, upstream, a.X, a.Y, a.Z, b.X, b.Y, b.Z, advance);
+                }
+
+                if (fast >= 0.2f) blocked++;
+                if (fast != 0) nonzero++;
+            }
+
+            double us = 1e6 / System.Diagnostics.Stopwatch.Frequency;
+            Core.Logger.LogInformation("[awh-smoke] sweep smoke {Index} age {Age:F1}: lines={Lines} mismatches={Mismatches} blocked={Blocked} nonzero={Nonzero} fast={Fast:F2} us/line upstream={Upstream:F2} us/line",
+                smoke.Index, volume.Age, lines, mismatches, blocked, nonzero, fastTicks * us / lines, upstreamTicks * us / lines);
+        }
+
+        Core.Logger.LogInformation("[awh-smoke] sweep done: {Smokes} smokes", smokes);
     }
 }

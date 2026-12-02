@@ -9,6 +9,13 @@ internal sealed class SmokeVolume
     public float StartTime;
     public readonly byte[] Opaque = new byte[4096];
     public readonly float[] Density = new float[32768];
+
+    // Fork (speed): what Contribution needs from a cell, prepared once per tick by SmokeOcclusion.Prepare. Cell[i] is 1
+    // for an opaque cell, else Math.Clamp(Density[i] / 50, 0, 1), the same expression upstream evaluates per step.
+    // Blocks has one bit per 4x4x4 block (Morton index >> 6), set when any of its cells is above 0.1: a cell at or
+    // below 0.1 changes nothing in the walk, so a clear block's cells are not loaded at all.
+    public readonly float[] Cell = new float[32768];
+    public readonly ulong[] Blocks = new ulong[8];
 }
 
 internal static class SmokeOcclusion
@@ -22,6 +29,40 @@ internal static class SmokeOcclusion
             result |= ((x >> bit) & 1) << (bit * 3) | ((y >> bit) & 1) << (bit * 3 + 1) | ((z >> bit) & 1) << (bit * 3 + 2);
 
         return result;
+    }
+
+    // Morton(x, y, z) == MortonX[x] | MortonY[y] | MortonZ[z]: the three interleaved bit sets are disjoint.
+    private static readonly int[] MortonX = BuildMorton(0), MortonY = BuildMorton(1), MortonZ = BuildMorton(2);
+
+    private static int[] BuildMorton(int shift)
+    {
+        var table = new int[32];
+
+        for (int v = 0; v < 32; v++)
+            for (int bit = 0; bit < 5; bit++)
+                table[v] |= ((v >> bit) & 1) << (bit * 3 + shift);
+
+        return table;
+    }
+
+    // Fork (speed): fills volume.Cell and volume.Blocks from Opaque and Density. Called once per captured volume per tick.
+    public static void Prepare(SmokeVolume volume)
+    {
+        var cells = volume.Cell;
+        var density = volume.Density;
+        var opaque = volume.Opaque;
+        var blocks = volume.Blocks;
+
+        Array.Clear(blocks);
+
+        for (int i = 0; i < cells.Length; i++)
+        {
+            float cell = (opaque[i >> 3] & (1 << (i & 7))) != 0 ? 1f : Math.Clamp(density[i] / 50, 0, 1);
+            cells[i] = cell;
+
+            if (cell > 0.1f)
+                blocks[i >> 12] |= 1UL << ((i >> 6) & 63);
+        }
     }
 
     private static float Smooth(float x) { x = Math.Clamp(x, 0, 1); return x * x * (3 - 2 * x); }
@@ -51,8 +92,83 @@ internal static class SmokeOcclusion
         return true;
     }
 
-    // Returns an approximate density contribution, not a renderer opacity value.
+    // Fork (speed): the same walk as ContributionUpstream with the same float operations in the same order, returning
+    // the bit-identical value; it reads volume.Cell and volume.Blocks (Prepare) instead of Opaque and Density, keeps the
+    // walk state in locals instead of stackalloc spans, and looks Morton indices up. awh_smoke_check compares the two on
+    // every call.
     public static float Contribution(SmokeVolume volume, Vector3 origin, Vector3 target, float advance)
+    {
+        var direction = target - origin;
+
+        if (!Finite(origin) || !Finite(target) || !Finite(direction) || !float.IsFinite(advance)) return 0;
+
+        float scale = AgeScale(volume.Age + MathF.Max(advance, 0));
+
+        if (scale <= 0 || direction.LengthSquared() < 1e-8f || !Clip(volume.Center, origin, direction, out float entry, out float exit)) return 0;
+
+        var minimum = volume.Center - new Vector3(320);
+
+        float t = entry;
+
+        if (entry > 0) t += MathF.Min(1 / direction.Length(), exit - entry);
+
+        var start = origin + direction * t;
+
+        int cellX = Math.Clamp((int)MathF.Floor((start.X - minimum.X) / 20), 0, 31);
+        int cellY = Math.Clamp((int)MathF.Floor((start.Y - minimum.Y) / 20), 0, 31);
+        int cellZ = Math.Clamp((int)MathF.Floor((start.Z - minimum.Z) / 20), 0, 31);
+
+        float dx = direction.X, dy = direction.Y, dz = direction.Z;
+        int stepX = Math.Sign(dx), stepY = Math.Sign(dy), stepZ = Math.Sign(dz);
+        float nextX = dx == 0 ? float.PositiveInfinity : t + (minimum.X + (cellX + (dx > 0 ? 1 : 0)) * 20 - start.X) / dx;
+        float nextY = dy == 0 ? float.PositiveInfinity : t + (minimum.Y + (cellY + (dy > 0 ? 1 : 0)) * 20 - start.Y) / dy;
+        float nextZ = dz == 0 ? float.PositiveInfinity : t + (minimum.Z + (cellZ + (dz > 0 ? 1 : 0)) * 20 - start.Z) / dz;
+        float deltaX = dx == 0 ? float.PositiveInfinity : 20 / MathF.Abs(dx);
+        float deltaY = dy == 0 ? float.PositiveInfinity : 20 / MathF.Abs(dy);
+        float deltaZ = dz == 0 ? float.PositiveInfinity : 20 / MathF.Abs(dz);
+
+        var cells = volume.Cell;
+        var blocks = volume.Blocks;
+        float accumulated = 0;
+
+        for (int visited = 0; visited < 128; visited++)
+        {
+            if ((uint)cellX >= 32 || (uint)cellY >= 32 || (uint)cellZ >= 32) break;
+
+            int index = MortonX[cellX] | MortonY[cellY] | MortonZ[cellZ];
+
+            if ((blocks[index >> 12] & (1UL << ((index >> 6) & 63))) != 0)
+            {
+                float cell = cells[index];
+
+                if (cell >= 0.8f) 
+                    return scale;
+
+                if (cell > 0.1f)
+                {
+                    accumulated += cell;
+
+                    if (accumulated >= 0.2f) 
+                        return scale;
+                }
+            }
+
+            float crossing = MathF.Min(nextX, MathF.Min(nextY, nextZ));
+
+            if (crossing >= exit) 
+                break;
+
+            if (nextX == crossing) { cellX += stepX; nextX += deltaX; }
+            if (nextY == crossing) { cellY += stepY; nextY += deltaY; }
+            if (nextZ == crossing) { cellZ += stepZ; nextZ += deltaZ; }
+        }
+        
+        return accumulated * scale;
+    }
+
+    // Upstream's walk, unchanged (the reference for awh_smoke_check). Returns an approximate density contribution, not a
+    // renderer opacity value.
+    public static float ContributionUpstream(SmokeVolume volume, Vector3 origin, Vector3 target, float advance)
     {
         var direction = target - origin;
 

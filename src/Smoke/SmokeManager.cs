@@ -125,7 +125,9 @@ internal sealed class SmokeManager
                 if (read == SmokeRead.NotThisSmoke)
                 {
                     // Fork: this smoke hides nobody (fail-open), the others still count.
-                    if (unmatched < 3)
+                    // Below 0.6 s a smoke's AgeScale is 0, so it could not block anything yet; its first tick (density
+                    // still empty beside the opaque mask) is not worth a warning.
+                    if (unmatched < 3 && now - started >= 0.6f)
                     {
                         unmatched++;
                         core.Logger.LogWarning("Smoke at ({X:F0} {Y:F0} {Z:F0}) not used this tick: its volume data failed the {Check} check (start {Start:F3}, now {Now:F3}).", detonation.X, detonation.Y, detonation.Z, SmokeSnapshotReader.LastMismatch, started, now);
@@ -141,7 +143,10 @@ internal sealed class SmokeManager
                 }
                 // Preserve HE openings across player death/spawn resets.
                 if (!explosions.Any(e => SmokeOcclusion.ClearedByExplosion(volume, e.Center, e.Time, now)))
+                {
+                    SmokeOcclusion.Prepare(volume);
                     count++;
+                }
             }
         }
         catch (Exception e) { Disable(e.Message); }
@@ -174,8 +179,13 @@ internal sealed class SmokeManager
             cellBudget -= 128;
 
             long walked = Perf.Start();
-            total += SmokeOcclusion.Contribution(volume, start, end, prediction);
+            float contribution = SmokeOcclusion.Contribution(volume, start, end, prediction);
             Perf.Stop(PerfSection.SmokeWalk, walked, PerfCounter.SmokeWalks, 1);
+
+            if (SmokeCheck.On)
+                SmokeCheck.Compare(core, volume, start, end, prediction, contribution);
+
+            total += contribution;
 
             if (total >= 0.2f) 
                 return true;
