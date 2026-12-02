@@ -5,7 +5,7 @@ using Microsoft.Extensions.Logging;
 
 namespace AntiWallHack;
 
-[PluginMetadata(Id = "AntiWallHack", Name = "AntiWallHack", Version = "1.0.3-perf", Author = "M1K@c", Description = "Server-side visibility and smoke filtering for enemies.")]
+[PluginMetadata(Id = "AntiWallHack", Name = "AntiWallHack", Version = "1.0.3-perf2", Author = "M1K@c", Description = "Server-side visibility and smoke filtering for enemies.")]
 public sealed partial class Plugin : BasePlugin
 {
     private Config config = new();
@@ -71,6 +71,8 @@ public sealed partial class Plugin : BasePlugin
 
     private unsafe void OnTransmit(nint infos, int count)
     {
+        TestSwitches.TransmitSeen = true;
+
         if (faulted || !config.Enabled || visibility == null || maps?.Current is not { } map || infos == 0 || count is < 1 or > 64)
             return;
 
@@ -135,6 +137,43 @@ public sealed partial class Plugin : BasePlugin
             }
 
             Perf.Stop(PerfSection.Withhold, withhold, PerfCounter.Withheld, withheld);
+        }
+    }
+
+    // Test only (awh_test_bot_viewers 2): the evaluation half of OnTransmit for bot viewers, timed as a transmit call
+    // with 0 recipients, on a tick when CS2 sent no snapshot (no human, no CSTV). It withholds nothing.
+    private void DriveFromTick()
+    {
+        if (faulted || !config.Enabled || visibility == null || maps?.Current is not { } map)
+            return;
+
+        Perf.BeginTransmit();
+        try
+        {
+            var rules = Core.EntitySystem.GetGameRules();
+            if (rules == null || rules.WarmupPeriod || rules.FreezePeriod || roundEnded)
+            {
+                visibility.Reset();
+                return;
+            }
+
+            int tick = Core.Engine.GlobalVars.TickCount;
+
+            long begin = Perf.Start();
+            visibility.BeginFrame(tick, map);
+            Perf.Stop(PerfSection.BeginFrame, begin);
+
+            long evaluate = Perf.Start();
+            visibility.EvaluateBots(tick, map);
+            Perf.Stop(PerfSection.Evaluate, evaluate);
+        }
+        catch (Exception error)
+        {
+            OnFailure(error);
+        }
+        finally
+        {
+            Perf.EndTransmit(0);
         }
     }
 

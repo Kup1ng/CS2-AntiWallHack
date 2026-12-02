@@ -21,6 +21,7 @@ public sealed partial class Plugin
         commands.Clear();
         Perf.End();
         TestSwitches.BotViewers = false;
+        TestSwitches.TickDriver = false;
     }
 
     private static string Argument(ICommandContext context) => context.Args.Length > 0 ? context.Args[0].Trim().Trim('"').ToLowerInvariant() : "";
@@ -62,21 +63,28 @@ public sealed partial class Plugin
 
         switch (Argument(context))
         {
+            case "2":
+                TestSwitches.BotViewers = true;
+                TestSwitches.TickDriver = true;
+                visibility?.Reset();
+                break;
             case "1":
                 TestSwitches.BotViewers = true;
+                TestSwitches.TickDriver = false;
                 visibility?.Reset();
                 break;
             case "0":
                 TestSwitches.BotViewers = false;
+                TestSwitches.TickDriver = false;
                 visibility?.Reset();
                 break;
             case "":
                 break;
             default:
-                context.Reply("[AntiWallHack] usage: awh_test_bot_viewers 1|0 (test only, not saved)");
+                context.Reply("[AntiWallHack] usage: awh_test_bot_viewers 2|1|0 (test only, not saved; 2 also drives the checks from OnTick when no client gets snapshots)");
                 return;
         }
 
-        context.Reply($"[AntiWallHack] awh_test_bot_viewers {(TestSwitches.BotViewers ? 1 : 0)} (test only, not saved)");
+        context.Reply($"[AntiWallHack] awh_test_bot_viewers {(TestSwitches.TickDriver ? 2 : TestSwitches.BotViewers ? 1 : 0)} (test only, not saved)");
     }
 }

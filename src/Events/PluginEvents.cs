@@ -145,6 +145,11 @@ public sealed partial class Plugin
         long started = Perf.Start();
         TickGame();
         Perf.Stop(PerfSection.GameTick, started);
+
+        if (TestSwitches.TickDriver && !TestSwitches.TransmitSeen)
+            DriveFromTick();
+
+        TestSwitches.TransmitSeen = false;
     }
 
     private void TickGame()
