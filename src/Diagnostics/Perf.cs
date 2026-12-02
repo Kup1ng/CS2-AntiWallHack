@@ -39,7 +39,7 @@ internal enum PerfCounter
     Recipients,   // CheckTransmit infos handed to OnTransmit
     FrameTicks,   // BeginFrame calls that built a new frame
     Players,      // snapshots built
-    Walked,       // entities walked by CollectOwnedEquipment
+    Walked,       // econ entities walked by CollectOwnedEquipment (all CBaseEntity before perf7)
     Viewers,      // eligible viewers evaluated
     Queried,      // pairs that needed a query
     Held,         // pairs held by the grace window

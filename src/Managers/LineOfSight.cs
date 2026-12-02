@@ -158,8 +158,8 @@ internal sealed class LineOfSight
         Perf.Count(PerfCounter.IgnoreLength, trace.EntitiesToIgnore.Count);
         worldIgnored = world != null && HoldsAddress(trace.EntitiesToIgnore, world.Address);
 
-        int viewerSlot = viewer.Player.PlayerID;
-        int targetSlot = target.Player.PlayerID;
+        int viewerSlot = viewer.Slot;
+        int targetSlot = target.Slot;
 
         if (!samplesReady[targetSlot])
         {
@@ -294,9 +294,9 @@ internal sealed class LineOfSight
     private void BuildSamples(PlayerSnapshot target)
     {
         target.Angles.ToDirectionVectors(out var forward, out _, out _);
-        FillSamples(target, forward, settings.BoundsPadding, samplePoints[target.Player.PlayerID]);
-        FillSamples(target, forward, SmokeBoundsPadding, smokePoints[target.Player.PlayerID]);
-        samplesReady[target.Player.PlayerID] = true;
+        FillSamples(target, forward, settings.BoundsPadding, samplePoints[target.Slot]);
+        FillSamples(target, forward, SmokeBoundsPadding, smokePoints[target.Slot]);
+        samplesReady[target.Slot] = true;
     }
 
     private static void FillSamples(PlayerSnapshot target, Vector forward, float padding, Vector[] points)

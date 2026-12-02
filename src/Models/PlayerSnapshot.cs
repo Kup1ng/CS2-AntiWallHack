@@ -15,6 +15,10 @@ internal sealed class PlayerSnapshot
     public required Vector Velocity { get; init; }
     public required QAngle Angles { get; init; }
     public required byte Team { get; init; }
+    // players[] index, equal to Player.PlayerID (a get-only property set once in SwiftlyS2's Player constructor).
+    public required int Slot { get; init; }
+    // Pawn.Index read when the snapshot was built: Entity.EntityHandle.EntityIndex of the same identity.
+    public required uint PawnIndex { get; init; }
     public ulong Buttons { get; init; }
     public int Cell { get; set; } = -1;
     public int PeekCell { get; set; } = -1;

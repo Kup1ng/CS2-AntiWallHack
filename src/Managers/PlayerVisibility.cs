@@ -150,6 +150,8 @@ internal sealed class PlayerVisibility
                 Mins = mins,
                 Maxs = maxs,
                 Team = team,
+                Slot = slot,
+                PawnIndex = pawnIdentity.EntityHandle.EntityIndex,
                 Velocity = velocity,
                 Angles = angles,
                 Buttons = ReadButtons(pawn)
@@ -215,19 +217,26 @@ internal sealed class PlayerVisibility
         foreach (var frame in players)
         {
             if (frame != null)
-                owners[frame.Pawn.Index] = frame;
+                owners[frame.PawnIndex] = frame;
         }
 
-        foreach (var entity in core.EntitySystem.GetAllEntitiesByClass<CBaseEntity>())
+        // Ownership alone also matches thrown projectiles. Only equipment (CEconEntity) belongs in a player's hidden
+        // bundle, world grenades must keep transmitting. CEconEntity derives from CBaseEntity, so this is upstream's
+        // CBaseEntity walk filtered by `is CEconEntity`, in the same order. The add condition is a conjunction of side-effect-free reads of the entity's own memory and
+        // SwiftlyS2's entity table, so testing the cheap owner lookup before the owner handle's IsValid changes nothing.
+        foreach (CBaseEntity entity in core.EntitySystem.GetAllEntitiesByClass<CEconEntity>())
         {
             walked++;
 
-            // Ownership alone also matches thrown projectiles. Only equipment belongs
-            // in a player's hidden bundle, world grenades must keep transmitting.
-            if (entity is not CEconEntity || !entity.IsValid || !entity.OwnerEntity.IsValid)
+            if (!entity.IsValid)
                 continue;
 
-            if (owners.TryGetValue(entity.OwnerEntity.EntityIndex, out var owner) && entity != owner.Pawn) owner.Entities.Add(entity);
+            var ownerHandle = entity.OwnerEntity;
+
+            if (!owners.TryGetValue(ownerHandle.EntityIndex, out var owner) || !ownerHandle.IsValid)
+                continue;
+
+            if (entity != owner.Pawn) owner.Entities.Add(entity);
         }
 
         Perf.Stop(PerfSection.Equipment, started, PerfCounter.Walked, walked);
