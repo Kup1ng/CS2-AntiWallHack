@@ -68,6 +68,12 @@ internal static class Perf
 {
     public static bool Enabled;
 
+    // awh_perf fine on|off: the per-line smkline and per-walk smkwalk timers (on by default); off leaves only the
+    // per-check smoke section, to see what the fine timers themselves cost.
+    public static bool Fine = true;
+
+    public static long StartFine() => Enabled && Fine ? Stopwatch.GetTimestamp() : 0;
+
     private static readonly string[] SectionNames = ["cs2", "transmit", "gate", "begin", "snapshot", "scene", "weapons", "equipment", "evaluate", "check", "trace", "smoke", "prepare", "ignore", "hitent", "occluder", "ignscan", "ignloop", "addr", "smkcap", "smkwalk", "smkline", "hidden", "withhold", "ontick", "world"];
     private static readonly string[] CounterNames = ["recipients", "frame_ticks", "players", "walked", "viewers", "queried", "held", "vis_blocked", "check_hidden", "filter_calls", "hidden_pairs", "withheld", "alloc_b", "ign_len", "hit_tests", "world_hits", "live_evals", "smk_lines", "smk_walks", "smk_vols"];
     private static readonly PerfSection[] CalledSections = [PerfSection.Transmit, PerfSection.Check, PerfSection.Trace];
@@ -221,6 +227,7 @@ internal static class Perf
         for (int i = 0; i < (int)PerfCounter.Count; i++)
             line.Append(culture, $" {CounterNames[i]}={sumCounts[i] * perTick:F1}/{maxCounts[i]}");
 
+        line.Append(culture, $" | jit methods={System.Runtime.JitInfo.GetCompiledMethodCount(false)} jit_ms={System.Runtime.JitInfo.GetCompilationTime(false).TotalMilliseconds:F0}");
         line.Append(culture, $" | gc gen0/1/2={GC.CollectionCount(0) - gcBase[0]}/{GC.CollectionCount(1) - gcBase[1]}/{GC.CollectionCount(2) - gcBase[2]} pause_ms={(GC.GetTotalPauseDuration() - pauseBase).TotalMilliseconds:F1}");
 
         return line.ToString();

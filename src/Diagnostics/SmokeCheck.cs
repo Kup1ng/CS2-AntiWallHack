@@ -10,6 +10,28 @@ namespace AntiWallHack;
 internal static class SmokeCheck
 {
     public static bool On;
+
+    /// <summary>Test only (awh_smoke_probe record): IsBlocked stores its lines here until the buffer is full.</summary>
+    public static bool Recording;
+    public static int Recorded;
+    public static readonly Vector3[] RecordedStart = new Vector3[8192];
+    public static readonly Vector3[] RecordedEnd = new Vector3[8192];
+    public static readonly float[] RecordedPrediction = new float[8192];
+
+    public static void Record(Vector3 start, Vector3 end, float prediction)
+    {
+        if (Recorded >= RecordedStart.Length)
+        {
+            Recording = false;
+            return;
+        }
+
+        RecordedStart[Recorded] = start;
+        RecordedEnd[Recorded] = end;
+        RecordedPrediction[Recorded] = prediction;
+        Recorded++;
+    }
+
     public static long Calls;
     public static long Mismatches;
     private static int logged;

@@ -46,6 +46,17 @@ public sealed partial class Plugin
                 case "check":
                     Core.Logger.LogInformation("[awh-smoke] check {On}: walks={Calls} mismatches={Mismatches}", SmokeCheck.On ? "on" : "off", SmokeCheck.Calls, SmokeCheck.Mismatches);
                     break;
+                case "record":
+                    SmokeCheck.Recorded = 0;
+                    SmokeCheck.Recording = true;
+                    Core.Logger.LogInformation("[awh-smoke] record on: the next {Lines} smoke lines are kept", SmokeCheck.RecordedStart.Length);
+                    break;
+                case "replay":
+                    ReplaySmokeLines();
+                    break;
+                case "bench":
+                    BenchSmokes(args.Length > 1 && int.TryParse(args[1], out int benchLines) ? Math.Clamp(benchLines, 1, 1000000) : 100000);
+                    break;
                 case "sweep":
                     SweepSmokes(args.Length > 1 && int.TryParse(args[1], out int lines) ? Math.Clamp(lines, 1, 1000000) : 200000);
                     break;
@@ -288,5 +299,167 @@ public sealed partial class Plugin
         }
 
         Core.Logger.LogInformation("[awh-smoke] sweep done: {Smokes} smokes", smokes);
+    }
+
+    // Every live smoke: times batches of `lines` precomputed sight lines (no clock read per line) to split a smoke line's
+    // cost into the clock reads, the box clip and the walk: one clock read, Contribution alone, Clip then Contribution
+    // (as SmokeManager.IsBlockedLine does), and Contribution between two clock reads (as the smkwalk timer does).
+    private void BenchSmokes(int lines)
+    {
+        static long Now() => System.Diagnostics.Stopwatch.GetTimestamp();
+        double ns = 1e9 / System.Diagnostics.Stopwatch.Frequency;
+        long sink = 0;
+        long c0 = Now();
+        for (int i = 0; i < lines; i++) sink += Now();
+        long c1 = Now();
+        Core.Logger.LogInformation("[awh-smoke] bench clock: {Ns:F1} ns per Stopwatch.GetTimestamp over {Lines} reads", (c1 - c0) * ns / lines, lines);
+
+        float now = Core.Engine.GlobalVars.CurrentTime;
+        var volume = new SmokeVolume();
+        var frame = new byte[SmokeSnapshotReader.FrameBytes];
+        var starts = new Vector3[lines];
+        var ends = new Vector3[lines];
+        var advances = new float[lines];
+        int smokes = 0;
+
+        foreach (var smoke in Core.EntitySystem.GetAllEntitiesByClass<CSmokeGrenadeProjectile>())
+        {
+            if (!smoke.IsValid || !smoke.DidSmokeEffect)
+                continue;
+
+            Vector det = smoke.SmokeDetonationPos;
+            var centre = new Vector3(det.X, det.Y, det.Z);
+
+            if (SmokeSnapshotReader.Read(smoke.Address, SmokeCompatibility.LinuxVolumeOffset, now, centre, smoke.SmokeEffectTickBegin / 64f, volume, frame) != SmokeRead.Ok)
+                continue;
+
+            smokes++;
+            SmokeOcclusion.Prepare(volume);
+            var random = new Random(777 + smokes);
+            Vector3 Point() => volume.Center + new Vector3(random.NextSingle() * 1640 - 820, random.NextSingle() * 1640 - 820, random.NextSingle() * 1640 - 820);
+
+            for (int i = 0; i < lines; i++)
+            {
+                starts[i] = Point();
+                ends[i] = Point();
+                advances[i] = (i % 3) switch { 0 => 0, 1 => 0.25f, _ => random.NextSingle() * 0.5f };
+            }
+
+            float total = 0;
+            long t0 = Now();
+            for (int i = 0; i < lines; i++)
+                total += SmokeOcclusion.Contribution(volume, starts[i], ends[i], advances[i]);
+            long t1 = Now();
+            for (int i = 0; i < lines; i++)
+                if (SmokeOcclusion.Clip(volume.Center, starts[i], ends[i] - starts[i], out _, out _))
+                    total += SmokeOcclusion.Contribution(volume, starts[i], ends[i], advances[i]);
+            long t2 = Now();
+            long timed = 0;
+            for (int i = 0; i < lines; i++)
+            {
+                long w = Now();
+                total += SmokeOcclusion.Contribution(volume, starts[i], ends[i], advances[i]);
+                timed += Now() - w;
+            }
+            long t3 = Now();
+
+            Core.Logger.LogInformation("[awh-smoke] bench smoke {Index} age {Age:F1}: lines={Lines} walk={Walk:F0} ns clip+walk={Clip:F0} ns timed-walk={Timed:F0} ns (inside the timer {Inside:F0} ns) sum={Sum:F1}",
+                smoke.Index, volume.Age, lines, (t1 - t0) * ns / lines, (t2 - t1) * ns / lines, (t3 - t2) * ns / lines, timed * ns / lines, total + (sink & 1));
+        }
+
+        Core.Logger.LogInformation("[awh-smoke] bench done: {Smokes} smokes", smokes);
+    }
+
+    // Replays the recorded game lines through the filter's own IsBlockedLine on the volumes it captured last (run it while
+    // those smokes are still up, with awh_perf off), five times over as one timed batch, three rounds: the cost per line
+    // of the code alone, to set against smkline's in-game cost per line.
+    private void ReplaySmokeLines()
+    {
+        var smoke = CompareProbe.Smoke(visibility);
+        int lines = SmokeCheck.Recorded;
+        SmokeCheck.Recording = false;
+
+        if (smoke == null || lines == 0)
+        {
+            Core.Logger.LogInformation("[awh-smoke] replay: nothing recorded or no smoke manager");
+            return;
+        }
+
+        static long Now() => System.Diagnostics.Stopwatch.GetTimestamp();
+        double ns = 1e9 / System.Diagnostics.Stopwatch.Frequency;
+
+        for (int round = 0; round < 3; round++)
+        {
+            int blocked = 0;
+            long t0 = Now();
+            for (int repeat = 0; repeat < 5; repeat++)
+                for (int i = 0; i < lines; i++)
+                    if (smoke.ReplayLine(SmokeCheck.RecordedStart[i], SmokeCheck.RecordedEnd[i], SmokeCheck.RecordedPrediction[i]))
+                        blocked++;
+            long t1 = Now();
+            int clipped = 0;
+            for (int repeat = 0; repeat < 5; repeat++)
+                for (int i = 0; i < lines; i++)
+                    for (int v = 0; v < smoke.CapturedVolumes; v++)
+                        if (SmokeOcclusion.Clip(smoke.CapturedVolume(v).Center, SmokeCheck.RecordedStart[i], SmokeCheck.RecordedEnd[i] - SmokeCheck.RecordedStart[i], out _, out _))
+                            clipped++;
+            long t2 = Now();
+            int clippedFast = 0;
+            for (int repeat = 0; repeat < 5; repeat++)
+                for (int i = 0; i < lines; i++)
+                    for (int v = 0; v < smoke.CapturedVolumes; v++)
+                        if (SmokeOcclusion.ClipFast(smoke.CapturedVolume(v).Center, SmokeCheck.RecordedStart[i], SmokeCheck.RecordedEnd[i] - SmokeCheck.RecordedStart[i], out _, out _))
+                            clippedFast++;
+            long tf = Now();
+            Core.Logger.LogInformation("[awh-smoke] replay clip round {Round}: Clip {Clip:F0} ns, ClipFast {Fast:F0} ns per call ({A}/{B} passed)",
+                round, (t2 - t1) * ns / Math.Max(1, 5.0 * lines * smoke.CapturedVolumes), (tf - t2) * ns / Math.Max(1, 5.0 * lines * smoke.CapturedVolumes), clipped / 5, clippedFast / 5);
+            t2 = Now();
+            float sum = 0;
+            int walks = 0;
+            for (int repeat = 0; repeat < 5; repeat++)
+                for (int i = 0; i < lines; i++)
+                    for (int v = 0; v < smoke.CapturedVolumes; v++)
+                    {
+                        sum += SmokeOcclusion.Contribution(smoke.CapturedVolume(v), SmokeCheck.RecordedStart[i], SmokeCheck.RecordedEnd[i], SmokeCheck.RecordedPrediction[i]);
+                        walks++;
+                    }
+            long t3 = Now();
+            Core.Logger.LogInformation("[awh-smoke] replay round {Round}: lines={Lines} volumes={Volumes} blocked={Blocked} line={Ns:F0} ns; clips={Clips} per line {ClipNs:F0} ns; every volume walked={Walks} per walk {WalkNs:F0} ns (sum {Sum:F0})",
+                round, lines, smoke.CapturedVolumes, blocked / 5, (t1 - t0) * ns / (5.0 * lines), clipped / 5, (tf - t1) * ns / (5.0 * lines), walks / 5, (t3 - t2) * ns / Math.Max(1, walks), sum);
+        }
+
+        // ClipFast against Clip, bit for bit (result, entry, exit), on the recorded lines against every captured centre
+        // and on deterministic edge lines: axis-parallel, at the 1e-7 direction threshold, on box faces, zero, huge,
+        // infinite and NaN components.
+        long compared = 0, differ = 0;
+        void Same(Vector3 centre, Vector3 origin, Vector3 direction)
+        {
+            bool a = SmokeOcclusion.Clip(centre, origin, direction, out float ea, out float xa);
+            bool b = SmokeOcclusion.ClipFast(centre, origin, direction, out float eb, out float xb);
+            compared++;
+
+            if (a != b || BitConverter.SingleToInt32Bits(ea) != BitConverter.SingleToInt32Bits(eb) || BitConverter.SingleToInt32Bits(xa) != BitConverter.SingleToInt32Bits(xb))
+            {
+                if (differ++ < 5)
+                    Core.Logger.LogWarning("[awh-smoke] clip differs: {A}/{B} entry {Ea:R}/{Eb:R} exit {Xa:R}/{Xb:R} centre {C} origin {O} direction {D}", a, b, ea, eb, xa, xb, centre, origin, direction);
+            }
+        }
+
+        for (int v = 0; v < smoke.CapturedVolumes; v++)
+            for (int i = 0; i < lines; i++)
+                Same(smoke.CapturedVolume(v).Center, SmokeCheck.RecordedStart[i], SmokeCheck.RecordedEnd[i] - SmokeCheck.RecordedStart[i]);
+
+        float[] values = [0f, -0f, 1e-7f, -1e-7f, 9.9999e-8f, 1.00001e-7f, 1e-30f, 1f, -1f, 320f, -320f, 319.99997f, 640f, 1e30f, -1e30f, float.PositiveInfinity, float.NegativeInfinity, float.NaN, float.Epsilon, 12.5f];
+        var edge = new Random(4242);
+        var centre0 = new Vector3(100, -200, 50);
+        float Pick() => edge.Next(3) == 0 ? edge.NextSingle() * 2000 - 1000 : values[edge.Next(values.Length)];
+
+        for (int i = 0; i < 400000; i++)
+        {
+            var origin = new Vector3(Pick(), Pick(), Pick()) + (i % 2 == 0 ? centre0 : Vector3.Zero);
+            Same(centre0, origin, new Vector3(Pick(), Pick(), Pick()));
+        }
+
+        Core.Logger.LogInformation("[awh-smoke] replay clip check: compared={Compared} differ={Differ}", compared, differ);
     }
 }

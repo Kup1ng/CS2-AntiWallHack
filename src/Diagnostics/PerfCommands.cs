@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using SwiftlyS2.Shared.Commands;
 
 namespace AntiWallHack;
@@ -48,6 +49,10 @@ public sealed partial class Plugin
                 break;
             case "once":
                 Perf.Report(Core.Logger);
+                break;
+            case "fine":
+                Perf.Fine = context.Args.Length < 2 || context.Args[1].Trim().Trim('"').ToLowerInvariant() != "off";
+                Core.Logger.LogInformation("[AntiWallHack][perf] fine smoke timers {State}", Perf.Fine ? "on" : "off");
                 break;
             default:
                 context.Reply($"[AntiWallHack][perf] usage: awh_perf on|off|once (collecting={(Perf.Enabled ? 1 : 0)})");

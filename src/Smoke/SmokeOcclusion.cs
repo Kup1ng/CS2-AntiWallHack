@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 
 namespace AntiWallHack;
 
@@ -106,22 +107,48 @@ internal static class SmokeOcclusion
         if (low.X > high.X)
             return false;
 
-        for (int axis = 0; axis < 3; axis++)
-        {
-            float lo = low[axis], hi = high[axis];
-            float d = direction[axis], p = origin[axis];
+        return TouchesAxis(low.X, high.X, origin.X, direction.X, ref entry, ref exit)
+            && TouchesAxis(low.Y, high.Y, origin.Y, direction.Y, ref entry, ref exit)
+            && TouchesAxis(low.Z, high.Z, origin.Z, direction.Z, ref entry, ref exit);
+    }
 
-            if (MathF.Abs(d) < 1e-7f) { if (p < lo || p > hi) return false; continue; }
-            float a = (lo - p) / d, b = (hi - p) / d;
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool TouchesAxis(float lo, float hi, float p, float d, ref float entry, ref float exit)
+    {
+        if (MathF.Abs(d) < 1e-7f) return !(p < lo || p > hi);
+        float a = (lo - p) / d, b = (hi - p) / d;
 
-            entry = MathF.Max(entry, MathF.Min(a, b));
-            exit = MathF.Min(exit, MathF.Max(a, b));
+        entry = MathF.Max(entry, MathF.Min(a, b));
+        exit = MathF.Min(exit, MathF.Max(a, b));
 
-            if (entry > exit) 
-                return false;
-        }
+        return !(entry > exit);
+    }
 
-        return true;
+    // Fork (speed): Clip unrolled over X, Y and Z with the components read directly instead of through Vector3's
+    // indexer, which costs about 1.2 us per call on the server (awh_smoke_probe replay). The same float operations in
+    // the same order on the same values, so the result and both outs are bit-identical to Clip's (also checked by
+    // awh_smoke_probe replay).
+    public static bool ClipFast(Vector3 center, Vector3 origin, Vector3 direction, out float entry, out float exit)
+    {
+        entry = 0; exit = 1;
+
+        return ClipAxis(center.X, origin.X, direction.X, ref entry, ref exit)
+            && ClipAxis(center.Y, origin.Y, direction.Y, ref entry, ref exit)
+            && ClipAxis(center.Z, origin.Z, direction.Z, ref entry, ref exit);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool ClipAxis(float c, float p, float d, ref float entry, ref float exit)
+    {
+        float lo = c - 320, hi = c + 320;
+
+        if (MathF.Abs(d) < 1e-7f) return !(p < lo || p > hi);
+        float a = (lo - p) / d, b = (hi - p) / d;
+
+        entry = MathF.Max(entry, MathF.Min(a, b));
+        exit = MathF.Min(exit, MathF.Max(a, b));
+
+        return !(entry >= exit);
     }
 
     private static float Smooth(float x) { x = Math.Clamp(x, 0, 1); return x * x * (3 - 2 * x); }
@@ -163,7 +190,7 @@ internal static class SmokeOcclusion
 
         float scale = AgeScale(volume.Age + MathF.Max(advance, 0));
 
-        if (scale <= 0 || direction.LengthSquared() < 1e-8f || !Clip(volume.Center, origin, direction, out float entry, out float exit)) return 0;
+        if (scale <= 0 || direction.LengthSquared() < 1e-8f || !ClipFast(volume.Center, origin, direction, out float entry, out float exit)) return 0;
 
         // No cell above 0.1 near the segment: upstream's walk would end with accumulated == 0 and return 0 * scale.
         if (!Touches(volume.OccupiedMin, volume.OccupiedMax, origin, direction, entry, exit)) return 0;

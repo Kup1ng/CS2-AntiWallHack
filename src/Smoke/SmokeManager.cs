@@ -163,10 +163,26 @@ internal sealed class SmokeManager
         if (!available || !settings.SmokeOcclusion || !float.IsFinite(prediction)) return false;
         if (!captured) Capture();
         Perf.Count(PerfCounter.SmokeLines);
-        long line = Perf.Start();
+        if (SmokeCheck.Recording) SmokeCheck.Record(start, end, prediction);
+        long line = Perf.StartFine();
         try { return IsBlockedLine(start, end, prediction); }
         finally { Perf.Stop(PerfSection.SmokeLine, line); }
     }
+
+    /// <summary>Test only (awh_smoke_probe replay): IsBlockedLine on the volumes captured last, with the cell budget kept.</summary>
+    internal bool ReplayLine(Vector3 start, Vector3 end, float prediction)
+    {
+        int saved = cellBudget;
+        cellBudget = int.MaxValue;
+        try { return IsBlockedLine(start, end, prediction); }
+        finally { cellBudget = saved; }
+    }
+
+    /// <summary>Test only: the volumes captured last (awh_smoke_probe replay).</summary>
+    internal int CapturedVolumes => count;
+
+    /// <summary>Test only: one of the volumes captured last (awh_smoke_probe replay).</summary>
+    internal SmokeVolume CapturedVolume(int index) => volumes[index]!;
 
     private bool IsBlockedLine(Vector3 start, Vector3 end, float prediction)
     {
@@ -176,7 +192,7 @@ internal sealed class SmokeManager
         {
             var volume = volumes[i]!;
 
-            if (!SmokeOcclusion.Clip(volume.Center, start, end - start, out _, out _)) 
+            if (!SmokeOcclusion.ClipFast(volume.Center, start, end - start, out _, out _)) 
                 continue;
 
             if (cellBudget < 128) 
@@ -184,7 +200,7 @@ internal sealed class SmokeManager
 
             cellBudget -= 128;
 
-            long walked = Perf.Start();
+            long walked = Perf.StartFine();
             float contribution = SmokeOcclusion.Contribution(volume, start, end, prediction);
             Perf.Stop(PerfSection.SmokeWalk, walked, PerfCounter.SmokeWalks, 1);
 
