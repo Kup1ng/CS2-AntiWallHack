@@ -39,7 +39,7 @@ internal static class CompareProbe
     public static SmokeManager? Smoke(Reference.PlayerVisibility old) =>
         OldSight?.GetValue(old) is Reference.LineOfSight sight ? OldSmoke?.GetValue(sight) as SmokeManager : null;
 
-    /// <summary>SmokeManager.available: whether smoke filtering is on (its server binary check passed and nothing disabled it), null when unreadable.</summary>
+    /// <summary>SmokeManager.available: whether smoke filtering is on (on at load and nothing disabled it since), null when unreadable.</summary>
     public static bool? SmokeOn(SmokeManager? smoke) => smoke != null && SmokeAvailable?.GetValue(smoke) is bool on ? on : null;
 
     /// <summary>SmokeManager.count: the smoke volumes captured on the current tick (0 until the tick's first IsBlocked), -1 when unreadable.</summary>
@@ -49,7 +49,7 @@ internal static class CompareProbe
     /// Copies the fork's smoke memory (the HE explosion list, the cap cooldown disabledUntil and previousTime, the only
     /// SmokeManager state that survives Reset) into the reference's own SmokeManager. Writes only the reference; the
     /// fork's SmokeManager is read. Called at the arming reset, so the reference starts with the explosion history it
-    /// would hold had it run since plugin load (SmokeManager is upstream's unchanged code and both got every HE event).
+    /// would hold had it run since plugin load (both run the same SmokeManager code and both got every HE event).
     /// False when reflection cannot reach a field.
     /// </summary>
     public static bool SyncSmokeMemory(SmokeManager? real, SmokeManager? reference)

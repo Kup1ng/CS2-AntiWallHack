@@ -10,6 +10,22 @@ internal static class SmokeCompatibility
     public const int WindowsVolumeOffset = 3008;
     public const int LinuxVolumeOffset = 3736;
 
+    // Fork: schema anchors around the private volume. m_vSmokeDetonationPos sits 64 bytes before it and
+    // m_bExplodeFromInferno right after it on both platforms (Windows schema: 2944, 3008, 11840; Linux measured on
+    // build 2000951). A CS2 update that adds or removes base-class fields moves both anchors, so the volume offset is
+    // only trusted while both still match.
+    public const int DetonationBeforeVolume = 64;
+    public const int VolumeStructBytes = 8832;
+
+    public static unsafe bool LayoutMatches(SwiftlyS2.Shared.SchemaDefinitions.CSmokeGrenadeProjectile entity, int volumeOffset, out string detail)
+    {
+        nint address = entity.Address;
+        long detonation = (nint)System.Runtime.CompilerServices.Unsafe.AsPointer(ref entity.SmokeDetonationPos) - address;
+        long inferno = (nint)System.Runtime.CompilerServices.Unsafe.AsPointer(ref entity.ExplodeFromInferno) - address;
+        detail = $"m_vSmokeDetonationPos at +{detonation}, m_bExplodeFromInferno at +{inferno}, volume expected at +{volumeOffset} (anchors +{volumeOffset - DetonationBeforeVolume}, +{volumeOffset + VolumeStructBytes})";
+        return detonation == volumeOffset - DetonationBeforeVolume && inferno == volumeOffset + VolumeStructBytes;
+    }
+
     public static bool Matches(bool windows, long size, uint crc) => windows ? size == 34628248 && crc == 4192197381u : (size == 41724600 && crc == 775764504u) || (size == 41726328 && (crc == 131044578u || crc == 705576273u));
 
     public static bool SupportedSize(bool windows, long size) => windows ? size == 34628248 : size is 41724600 or 41726328;
@@ -64,10 +80,12 @@ internal static class SmokeCompatibility
 
         try
         {
+            const string check = "each smoke's volume is checked against the schema anchors, its detonation position and its start tick";
+
             if (serverAddress == 0) 
             { 
-                reason = "SwiftlyS2 server vtable address unavailable"; 
-                return false; 
+                reason = $"server module unknown (SwiftlyS2 vtable address unavailable); {check}"; 
+                return true; 
             }
 
             string? path;
@@ -80,34 +98,21 @@ internal static class SmokeCompatibility
                 path = process.Modules.Cast<ProcessModule>().FirstOrDefault(m => serverAddress >= m.BaseAddress && (ulong)(serverAddress - m.BaseAddress) < (ulong)m.ModuleMemorySize)?.FileName;
             }
 
-            // Fork: the binary list only names what upstream checked by hand; it no longer gates smoke filtering. Each smoke
-            // proves the layout itself (SmokeSnapshotReader: header centre == m_vSmokeDetonationPos), so a CS2 update that
-            // moves the volume makes its smokes hide nobody instead of reading wrong data, and one that does not move it
-            // keeps smoke filtering on without waiting for a new plugin release.
-            const string check = "each smoke's volume is checked against its detonation position";
-
+            // Fork: upstream's binary list no longer gates smoke filtering (and its 41 MB CRC is not computed). Each smoke
+            // proves the layout itself (SmokeManager: schema anchors; SmokeSnapshotReader: header centre and start time
+            // against schema fields), so a CS2 update that moves the volume makes smokes hide nobody instead of reading
+            // wrong data, and one that does not move it keeps smoke filtering on without a new plugin release.
             if (path == null) 
             {
                 reason = $"server module path not readable (mapping missing or deleted); {check}";
                 return true; 
             }
 
-            using var file = File.OpenRead(path);
-            
-            if (!SupportedSize(OperatingSystem.IsWindows(), file.Length))
-            { 
-                reason = $"server binary {path} (size {file.Length}) is not one upstream checked; {check}";
-                return true; 
-            }
-
-            uint crc = Crc32(file);
-
-            reason = Matches(OperatingSystem.IsWindows(), file.Length, crc)
-                ? $"server fingerprint matched upstream's list: {path}; {check}"
-                : $"server binary {path} (CRC32 {crc}) is not one upstream checked; {check}";
+            long size = new FileInfo(path).Length;
+            reason = $"server binary {path} (size {size}{(SupportedSize(OperatingSystem.IsWindows(), size) ? ", a size upstream checked" : ", not one upstream checked")}); {check}";
             return true;
         }
-        catch (Exception e) { reason = e.Message; return false; }
+        catch (Exception e) { reason = $"{e.Message}; each smoke is still checked"; return true; }
     }
 }
 

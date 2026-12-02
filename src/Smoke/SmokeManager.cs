@@ -20,6 +20,8 @@ internal sealed class SmokeManager
     private float disabledUntil;
     private float previousTime;
     private int unmatched;
+    // Fork: 0 until the first smoke, then 1 when the schema anchors match the volume offset, -1 when they do not.
+    private int layout;
 
     public SmokeManager(ISwiftlyCore core, Config settings)
     {
@@ -71,7 +73,7 @@ internal sealed class SmokeManager
         if (!float.IsFinite(now)) 
             return;
 
-        if (now < previousTime) { explosions.Clear(); disabledUntil = 0; }
+        if (now < previousTime) { explosions.Clear(); disabledUntil = 0; unmatched = 0; }
         previousTime = now;
 
         if (now < disabledUntil) 
@@ -91,9 +93,26 @@ internal sealed class SmokeManager
                     return; 
                 }
 
+                int volumeOffset = OperatingSystem.IsWindows() ? SmokeCompatibility.WindowsVolumeOffset : SmokeCompatibility.LinuxVolumeOffset;
+
+                if (layout == 0)
+                {
+                    layout = SmokeCompatibility.LayoutMatches(entity, volumeOffset, out string detail) ? 1 : -1;
+
+                    if (layout < 0)
+                    {
+                        Disable($"smoke layout moved: {detail}");
+                        return;
+                    }
+
+                    core.Logger.LogInformation("Smoke layout matches this CS2 build: {Detail}.", detail);
+                }
+
                 var volume = volumes[count] ??= new SmokeVolume();
                 var detonation = entity.SmokeDetonationPos;
-                var read = SmokeSnapshotReader.Read(entity.Address, OperatingSystem.IsWindows() ? SmokeCompatibility.WindowsVolumeOffset : SmokeCompatibility.LinuxVolumeOffset, now, new Vector3(detonation.X, detonation.Y, detonation.Z), volume, frameBuffer);
+                float interval = core.Engine.GlobalVars.IntervalPerTick;
+                float started = entity.SmokeEffectTickBegin * (interval is > 0.001f and < 0.1f ? interval : 1f / 64);
+                var read = SmokeSnapshotReader.Read(entity.Address, volumeOffset, now, new Vector3(detonation.X, detonation.Y, detonation.Z), started, volume, frameBuffer);
 
                 if (read == SmokeRead.NotThisSmoke)
                 {
@@ -101,7 +120,7 @@ internal sealed class SmokeManager
                     if (unmatched < 3)
                     {
                         unmatched++;
-                        core.Logger.LogWarning("Smoke at ({X:F0} {Y:F0} {Z:F0}) not used: its volume data does not match its detonation position on this CS2 build.", detonation.X, detonation.Y, detonation.Z);
+                        core.Logger.LogWarning("Smoke at ({X:F0} {Y:F0} {Z:F0}) not used: its volume data does not match its detonation position, start tick or density on this CS2 build.", detonation.X, detonation.Y, detonation.Z);
                     }
 
                     continue;

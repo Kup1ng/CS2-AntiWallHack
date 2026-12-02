@@ -24,9 +24,18 @@ internal static class SmokeSnapshotReader
     // On build 2000951 (2026-11-30) the two were bit-identical.
     public const float CentreTolerance = 1f;
 
-    public static SmokeRead Read(nint entity, int volumeOffset, float now, Vector3 detonation, SmokeVolume output, byte[] frameBuffer)
+    // Largest gap between the header's start time and m_nSmokeEffectTickBegin's time (two ticks). On build 2000951 the
+    // header held 58.891 for tick 3769 (3769 / 64 = 58.8906).
+    public const float StartTolerance = 2f / 64 + 0.001f;
+
+    // detonation and expectedStart come from schema fields (m_vSmokeDetonationPos, m_nSmokeEffectTickBegin x tick
+    // interval): two fingerprints of the same smoke the private header must repeat before it is trusted.
+    public static SmokeRead Read(nint entity, int volumeOffset, float now, Vector3 detonation, float expectedStart, SmokeVolume output, byte[] frameBuffer)
     {
-        if (entity <= 0 || entity > nint.MaxValue - volumeOffset - 240 || !float.IsFinite(now) || !SmokeOcclusion.Finite(detonation)) 
+        if (!SmokeOcclusion.Finite(detonation) || !float.IsFinite(expectedStart))
+            return SmokeRead.NotThisSmoke;
+
+        if (entity <= 0 || entity > nint.MaxValue - volumeOffset - 240 || !float.IsFinite(now)) 
             return SmokeRead.Invalid;
 
         nint volume = entity + volumeOffset;
@@ -47,11 +56,14 @@ internal static class SmokeSnapshotReader
             int frame = BitConverter.ToInt32(header[236..]);
             float started = BitConverter.ToSingle(header[12..]);
 
-            var center = new Vector3(BitConverter.ToSingle(header[212..]), BitConverter.ToSingle(header[216..]), BitConverter.ToSingle(header[220..]));
+            if (!float.IsFinite(started) || MathF.Abs(started - expectedStart) > StartTolerance)
+                return SmokeRead.NotThisSmoke;
+
+            var center = headerCentre;
 
             float age = now - started;
 
-            if (frame is not (0 or 1) || storageValue <= 0 || storageValue > long.MaxValue - 0x103008 || !SmokeOcclusion.Finite(center) || !float.IsFinite(age) || age < -0.25f || age > 30) 
+            if (frame is not (0 or 1) || storageValue <= 0 || storageValue > long.MaxValue - 0x103008 || !float.IsFinite(age) || age < -0.25f || age > 30) 
                 return SmokeRead.Invalid;
 
             nint storage = (nint)storageValue;
@@ -62,8 +74,13 @@ internal static class SmokeSnapshotReader
             if (!header.SequenceEqual(finalHeader)) 
                 continue;
 
-            if (!DecodeDensity(frameBuffer, output.Density)) 
+            if (!DecodeDensity(frameBuffer, output.Density, out int dense)) 
                 return SmokeRead.Invalid;
+
+            // The opaque mask has no range to check, and one set bit blocks a sight line: a mask beside an all-empty
+            // density frame is not a smoke (on build 2000951 a live smoke had 1232 dense cells and 1117 opaque bits).
+            if (dense == 0 && OpaqueBits(output.Opaque) > 0)
+                return SmokeRead.NotThisSmoke;
 
             output.Center = center; output.Age = age; output.StartTime = started;
 
@@ -73,8 +90,10 @@ internal static class SmokeSnapshotReader
         return SmokeRead.Invalid;
     }
 
-    public static bool DecodeDensity(ReadOnlySpan<byte> bytes, Span<float> density)
+    public static bool DecodeDensity(ReadOnlySpan<byte> bytes, Span<float> density, out int dense)
     {
+        dense = 0;
+
         if (bytes.Length != FrameBytes || density.Length != 32768) 
             return false;
 
@@ -88,8 +107,21 @@ internal static class SmokeSnapshotReader
                 return false;
                 
             density[i] = value;
+
+            if (value > 0)
+                dense++;
         }
 
         return true;
+    }
+
+    public static int OpaqueBits(ReadOnlySpan<byte> opaque)
+    {
+        int bits = 0;
+
+        foreach (ulong word in MemoryMarshal.Cast<byte, ulong>(opaque))
+            bits += System.Numerics.BitOperations.PopCount(word);
+
+        return bits;
     }
 }

@@ -78,7 +78,7 @@ public sealed partial class Plugin
             nint address = smoke.Address;
             Vector det = smoke.SmokeDetonationPos;
             int tickBegin = smoke.SmokeEffectTickBegin;
-            float started = tickBegin * interval;
+            float started = tickBegin * (interval is > 0.001f and < 0.1f ? interval : 1f / 64);
             var centre = new Vector3(det.X, det.Y, det.Z);
 
             int chunks = 0;
@@ -94,7 +94,9 @@ public sealed partial class Plugin
             if (!smoke.DidSmokeEffect)
                 continue;
 
-            Report(address, "upstream", SmokeCompatibility.LinuxVolumeOffset, now, volume, frame, centre);
+            bool anchors = SmokeCompatibility.LayoutMatches(smoke, SmokeCompatibility.LinuxVolumeOffset, out string layoutDetail);
+            Core.Logger.LogInformation("[awh-smoke]   layout anchors {Ok}: {Detail}", anchors ? "match" : "DO NOT match", layoutDetail);
+            Report(address, "upstream", SmokeCompatibility.LinuxVolumeOffset, now, tickBegin / 64f, volume, frame, centre);
 
             // Every place the detonation position appears; a header has its centre at +212.
             int matches = 0;
@@ -121,7 +123,7 @@ public sealed partial class Plugin
                 int hFrame = BitConverter.ToInt32(memory, header + 236);
                 Core.Logger.LogInformation("[awh-smoke]   centre-like at +{P} (off {Near}): header +{H} start={S:F3} storage={Ptr} frame={F}",
                     p, near, header, hStart, hStorage == 0 ? "null" : (hStorage & 7) == 0 ? "aligned" : "odd", hFrame);
-                Report(address, $"candidate +{header}", header, now, volume, frame, centre);
+                Report(address, $"candidate +{header}", header, now, tickBegin / 64f, volume, frame, centre);
             }
 
             // Floats equal to the start time (the header's +12), to place a header whose centre moved.
@@ -138,9 +140,9 @@ public sealed partial class Plugin
         Core.Logger.LogInformation("[awh-smoke] probe done: {Smokes} smoke projectiles", smokes);
     }
 
-    private void Report(nint address, string label, int offset, float now, SmokeVolume volume, byte[] frame, Vector3 centre)
+    private void Report(nint address, string label, int offset, float now, float expectedStart, SmokeVolume volume, byte[] frame, Vector3 centre)
     {
-        var read = SmokeSnapshotReader.Read(address, offset, now, centre, volume, frame);
+        var read = SmokeSnapshotReader.Read(address, offset, now, centre, expectedStart, volume, frame);
         if (read != SmokeRead.Ok)
         {
             Core.Logger.LogInformation("[awh-smoke]   {Label} (+{Offset}): rejected by SmokeSnapshotReader ({Read})", label, offset, read);
