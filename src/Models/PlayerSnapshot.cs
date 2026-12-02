@@ -4,9 +4,11 @@ using SwiftlyS2.Shared.SchemaDefinitions;
 
 namespace AntiWallHack;
 
-// One player's state for one frame. PlayerVisibility keeps one object per slot and rebuilds it with Build, which sets
-// every field (a rebuilt object is indistinguishable from a new one). Snapshots are reachable only through
-// PlayerVisibility.players, which is cleared at every new frame, so no reference outlives its frame.
+// One player's state for one frame. PlayerVisibility keeps one object per slot in its pool and rebuilds it with Build,
+// which sets every field (a rebuilt object is indistinguishable from a new one). PlayerVisibility.players points at a
+// snapshot only for slots built in the current frame and is cleared at every new frame. The pool and the owners scratch
+// map also keep references across frames, but nothing reads a snapshot through them before BeginFrame has rebuilt it
+// (pool) or cleared and refilled the map from players (owners), so no stale snapshot is ever read.
 internal sealed class PlayerSnapshot
 {
     public IPlayer Player { get; private set; } = null!;

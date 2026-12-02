@@ -368,7 +368,8 @@ internal sealed class PlayerVisibility
     {
         var viewer = players[slot];
 
-        // Both lead to return and Eligible has no side effects, so the cheap test goes first.
+        // Both lead to return. Eligible's only side effects are the pass-scoped Live memo of the viewer (a value that
+        // cannot change within the pass, see pass) and the LiveEvals counter, so testing the cheap flag first changes no result.
         if (evaluated[slot] || !Eligible(viewer))
         {
             return;

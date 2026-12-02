@@ -27,7 +27,7 @@ internal enum PerfSection
     IgnoreScan,  // EntitiesToIgnore.Any on the hit entity (inside HitEntity)
     IgnoreLoop,  // the same test as a plain for loop over the list (measurement only, inside HitEntity)
     AddressRead, // one Address read of the hit entity (measurement only, inside HitEntity)
-    Hidden,      // GetHidden calls
+    Hidden,      // TryGetHidden calls (OnTransmit's recipients; in tick-driven mode, MeasureHiddenForBots' bot slots)
     Withhold,    // the TransmitMask.Withhold loops
     GameTick,    // OnTick handler
     WorldUpdate, // OnWorldUpdate handler
@@ -46,7 +46,7 @@ internal enum PerfCounter
     VisBlocked,   // checks answered Hidden by the VIS table
     CheckHidden,  // checks answered Hidden (any reason)
     FilterCalls,  // ShouldHitEntity callbacks from TraceShapeLine
-    HiddenPairs,  // viewer/target pairs withheld by GetHidden
+    HiddenPairs,  // viewer/target pairs TryGetHidden returned as hidden (tick-driven mode counts its bot viewers' pairs too)
     Withheld,     // entity bits cleared by TransmitMask.Withhold
     Allocated,    // managed bytes allocated inside OnTransmit
     IgnoreLength, // EntitiesToIgnore.Count summed over Check calls that traced
