@@ -350,16 +350,17 @@ internal sealed class PlayerVisibility
 
     // Test only (awh_test_bot_viewers 2, from DriveFromTick): runs the recipient half for every bot viewer, each call
     // timed in the Hidden section, so the human recipient path is measured. There are no transmit infos, so nothing
-    // is withheld and the indices are dropped.
-    public void MeasureHiddenForBots(int tick)
+    // is withheld; the indices go only to sink (awh_compare's capture, null when it is off).
+    public void MeasureHiddenForBots(int tick, IHiddenSink? sink)
     {
         for (int slot = 0; slot < 64; slot++)
         {
             if (players[slot] is { } bot && bot.Player.IsFakeClient)
             {
                 long started = Perf.Start();
-                TryGetHidden(slot, tick, out _);
+                bool filtered = TryGetHidden(slot, tick, out var indices);
                 Perf.Stop(PerfSection.Hidden, started);
+                sink?.Capture(slot, filtered, indices);
             }
         }
     }

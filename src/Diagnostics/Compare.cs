@@ -1,0 +1,507 @@
+using System.Diagnostics;
+using System.Globalization;
+using Microsoft.Extensions.Logging;
+using SwiftlyS2.Shared;
+using SwiftlyS2.Shared.SchemaDefinitions;
+
+namespace AntiWallHack;
+
+/// <summary>Receives the fork's recipient results (TryGetHidden) as the real pass produces them.</summary>
+internal interface IHiddenSink
+{
+    /// <summary>One TryGetHidden result. The span is only valid during the call, so the sink copies it.</summary>
+    void Capture(int slot, bool filtered, ReadOnlySpan<int> indices);
+}
+
+/// <summary>
+/// awh_compare (fork test tool): after each pass of the fork's pipeline, runs upstream's pipeline (AntiWallHack.Reference,
+/// commit 94270dd) on the same tick with the same viewers in the same order, as upstream's OnTransmit would, and compares
+/// per recipient what each would withhold. Everything runs on the game thread after the real pass, reads only, and
+/// never throws into the caller: the real pipeline's inputs and withholds do not change.
+/// </summary>
+internal sealed class CompareHarness : IHiddenSink
+{
+    private const int MaxDetails = 20;
+    private const int MaxErrorLogs = 5;
+    private const float SmokeWindowSeconds = 3;
+    private const long ReportSeconds = 5;
+
+    private readonly ISwiftlyCore core;
+    private readonly ILogger logger;
+    private readonly Reference.PlayerVisibility reference;
+
+    // The real pass's TryGetHidden results, in call order (one per recipient, at most 64).
+    private readonly int[] capturedSlot = new int[64];
+    private readonly bool[] capturedFiltered = new bool[64];
+    private readonly int[][] capturedIndices = Enumerable.Range(0, 64).Select(_ => new int[64]).ToArray();
+    private readonly int[] capturedCount = new int[64];
+    private readonly int[] captureOf = new int[64];
+    private int captures;
+    private bool overflow;
+    private bool passOpen;
+    private int realHiddenBase;
+
+    // Stamped index sets for one recipient's comparison: real, reference, and real indices already counted.
+    private readonly int[] realMark = new int[TransmitMask.EntityLimit];
+    private readonly int[] refMark = new int[TransmitMask.EntityLimit];
+    private readonly int[] doneMark = new int[TransmitMask.EntityLimit];
+    private int stamp;
+
+    private readonly bool[] bots = new bool[64];
+
+    private Counts window;
+    private Counts total;
+    private readonly float onTime;
+    private bool armed;
+    private bool selftestPending;
+    private int errorLogs;
+    private int detailsLeft = MaxDetails;
+    private VisibilityMap? lastMap;
+    private long nextReport;
+
+    /// <summary>Creates the upstream reference with its own state (snapshots, pairs, trace budget, smoke).</summary>
+    public CompareHarness(ISwiftlyCore core, Config settings)
+    {
+        this.core = core;
+        logger = core.Logger;
+        reference = new Reference.PlayerVisibility(core, settings);
+        onTime = core.Engine.GlobalVars.CurrentTime;
+        nextReport = Stopwatch.GetTimestamp() + ReportSeconds * Stopwatch.Frequency;
+    }
+
+    /// <summary>Whether passes are counted: set at the first joint reset after every pre-'on' smoke event expired.</summary>
+    public bool Armed => armed;
+
+    /// <summary>Injects one drop and one add into the next comparable recipient's fork set (harness copy only).</summary>
+    public void RequestSelftest() => selftestPending = true;
+
+    /// <summary>Called right after the real BeginFrame of a pass.</summary>
+    public void BeginPass(PlayerVisibility real)
+    {
+        try
+        {
+            captures = 0;
+            overflow = false;
+            realHiddenBase = real.HiddenPairs;
+            passOpen = true;
+        }
+        catch (Exception error)
+        {
+            Fail(error);
+        }
+    }
+
+    /// <inheritdoc/>
+    public void Capture(int slot, bool filtered, ReadOnlySpan<int> indices)
+    {
+        try
+        {
+            if (!passOpen)
+                return;
+
+            if (captures == capturedSlot.Length)
+            {
+                overflow = true;
+                return;
+            }
+
+            int c = captures++;
+            capturedSlot[c] = slot;
+            capturedFiltered[c] = filtered;
+
+            if (capturedIndices[c].Length < indices.Length)
+                capturedIndices[c] = new int[Math.Max(indices.Length, capturedIndices[c].Length * 2)];
+
+            indices.CopyTo(capturedIndices[c]);
+            capturedCount[c] = indices.Length;
+        }
+        catch (Exception error)
+        {
+            Fail(error);
+        }
+    }
+
+    /// <summary>The reference half of an OnTransmit pass, after the real pass finished its withholds.</summary>
+    public unsafe void RunTransmit(nint infos, int count, int tick, VisibilityMap map, PlayerVisibility real)
+    {
+        if (!passOpen)
+            return;
+
+        passOpen = false;
+
+        try
+        {
+            Prepare(map);
+            reference.BeginFrame(tick, map);
+            int refHiddenBase = reference.HiddenPairs;
+
+            // Upstream's evaluation order: the rotated infos, then (awh_test_bot_viewers 1|2) the bots in slot order.
+            for (int offset = 0; offset < count; offset++)
+            {
+                int index = (offset + (tick & int.MaxValue) % count) % count;
+                if (TransmitInfo.TryRead(((nint*)infos)[index], out int recipient, out _, out _))
+                    reference.EvaluateViewer(recipient, tick, map);
+            }
+
+            if (TestSwitches.BotViewers)
+                EvaluateBots(tick, map);
+
+            var pass = new Counts { Passes = 1 };
+            int c = 0;
+
+            // Upstream's recipient half: GetHidden per info in info order; the real pass captured one result per info.
+            for (int i = 0; i < count; i++)
+            {
+                if (!TransmitInfo.TryRead(((nint*)infos)[i], out int slot, out _, out _))
+                    continue;
+
+                if (c >= captures || capturedSlot[c] != slot)
+                    throw new InvalidOperationException($"capture out of step at info {i} (slot {slot}, {captures} captured)");
+
+                CompareRecipient(tick, slot, c, reference.GetHidden(slot, tick), real, ref pass);
+                c++;
+            }
+
+            Finish(c, real, refHiddenBase, ref pass);
+        }
+        catch (Exception error)
+        {
+            Fail(error);
+        }
+    }
+
+    /// <summary>The reference half of a DriveFromTick pass (awh_test_bot_viewers 2): bots are the recipients.</summary>
+    public void RunTick(int tick, VisibilityMap map, PlayerVisibility real)
+    {
+        if (!passOpen)
+            return;
+
+        passOpen = false;
+
+        try
+        {
+            Prepare(map);
+            reference.BeginFrame(tick, map);
+            int refHiddenBase = reference.HiddenPairs;
+            EvaluateBots(tick, map);
+
+            Array.Fill(captureOf, -1);
+
+            for (int c = 0; c < captures; c++)
+                captureOf[capturedSlot[c]] = c;
+
+            var pass = new Counts { Passes = 1 };
+
+            // MeasureHiddenForBots' order (bot slots ascending); a slot only one side treats as a bot viewer is compared too.
+            for (int slot = 0; slot < 64; slot++)
+            {
+                if (bots[slot] || captureOf[slot] >= 0)
+                    CompareRecipient(tick, slot, captureOf[slot], reference.GetHidden(slot, tick), real, ref pass);
+            }
+
+            Finish(captures, real, refHiddenBase, ref pass);
+        }
+        catch (Exception error)
+        {
+            Fail(error);
+        }
+    }
+
+    /// <summary>Every reset of the real filter resets the reference with it; the first one late enough arms counting.</summary>
+    public void OnReset()
+    {
+        passOpen = false;
+
+        try
+        {
+            reference.Reset();
+
+            if (!armed)
+            {
+                // An explosion from before 'on' (only the real SmokeManager has it) stops mattering 3 s after it, and
+                // so does a smoke cooldown it started; on a new map (time went back) it is in the future and ignored.
+                float now = core.Engine.GlobalVars.CurrentTime;
+                armed = now > onTime + SmokeWindowSeconds || now < onTime;
+            }
+        }
+        catch (Exception error)
+        {
+            Fail(error);
+        }
+    }
+
+    /// <summary>Hands a HE detonation to the reference's own SmokeManager (the same values the real one got).</summary>
+    public void OnSmokeExplosion(System.Numerics.Vector3 center, float time)
+    {
+        try
+        {
+            reference.OnSmokeExplosion(center, time);
+        }
+        catch (Exception error)
+        {
+            Fail(error);
+        }
+    }
+
+    /// <summary>Called once per game tick: writes the window line every 5 s.</summary>
+    public void Tick()
+    {
+        if (Stopwatch.GetTimestamp() < nextReport)
+            return;
+
+        nextReport = Stopwatch.GetTimestamp() + ReportSeconds * Stopwatch.Frequency;
+        logger.LogInformation("{Message}", "[awh-compare] " + window.Format(armed) + " | since on: " + total.Format(armed));
+        window = default;
+    }
+
+    /// <summary>The running totals since 'on'.</summary>
+    public string Status() => "[awh-compare] since on: " + total.Format(armed) + (selftestPending ? " selftest=pending" : "");
+
+    private void Prepare(VisibilityMap map)
+    {
+        if (!ReferenceEquals(map, lastMap))
+        {
+            lastMap = map;
+            detailsLeft = MaxDetails;
+        }
+    }
+
+    // Upstream with the test switch evaluated bots after the infos, in slot order, from its own snapshots. Marking every
+    // valid fake client is a superset of the reference's bot snapshots (GetAllValidPlayers is GetAllPlayers filtered by
+    // IsValid); a slot without a reference snapshot returns at EvaluateViewer's Eligible test, so the result is the same.
+    private void EvaluateBots(int tick, VisibilityMap map)
+    {
+        Array.Clear(bots);
+
+        foreach (var player in core.PlayerManager.GetAllPlayers())
+        {
+            if (!player.IsValid || !player.IsFakeClient)
+                continue;
+
+            int slot = player.PlayerID;
+
+            if (slot is >= 0 and < 64)
+                bots[slot] = true;
+        }
+
+        for (int slot = 0; slot < 64; slot++)
+        {
+            if (bots[slot])
+                reference.EvaluateViewer(slot, tick, map);
+        }
+    }
+
+    private void Finish(int recipients, PlayerVisibility real, int refHiddenBase, ref Counts pass)
+    {
+        if (overflow)
+            throw new InvalidOperationException("more than 64 captured recipients in one pass");
+
+        pass.Recipients = recipients;
+        pass.PairsNew = real.HiddenPairs - realHiddenBase;
+        pass.PairsOld = reference.HiddenPairs - refHiddenBase;
+
+        if (!armed)
+        {
+            window.Skipped++;
+            total.Skipped++;
+            return;
+        }
+
+        window.Add(pass);
+        total.Add(pass);
+    }
+
+    // One recipient: the fork's capture (or "not filtered" when the real pass made none) against upstream's GetHidden.
+    private void CompareRecipient(int tick, int slot, int capture, List<CEntityInstance>? old, PlayerVisibility real, ref Counts pass)
+    {
+        bool newFiltered = capture >= 0 && capturedFiltered[capture];
+        int[] indices = capture >= 0 ? capturedIndices[capture] : [];
+        int count = capture >= 0 ? capturedCount[capture] : 0;
+        bool detail = armed;
+
+        var result = CompareSets(tick, slot, newFiltered, indices, count, old, real, detail, -1, -1);
+        pass.Both += result.Both;
+        pass.OnlyNew += result.OnlyNew;
+        pass.OnlyOld += result.OnlyOld;
+
+        if (newFiltered != (old != null))
+        {
+            pass.StatusDiff++;
+
+            if (detail && detailsLeft > 0)
+            {
+                detailsLeft--;
+                logger.LogInformation("{Message}", string.Create(CultureInfo.InvariantCulture,
+                    $"[awh-compare] status tick={tick} recipient={slot} team={CompareProbe.Team(real, reference, slot)} new={(newFiltered ? "filtered" : "null")} old={(old != null ? "filtered" : "null")}"));
+            }
+        }
+
+        if (selftestPending && newFiltered && old != null)
+            Selftest(tick, slot, indices, count, old, real, result);
+    }
+
+    // Marks the two sets and counts both / only_new / only_old. drop and add (selftest only) edit the fork's set.
+    private Result CompareSets(int tick, int slot, bool newFiltered, int[] indices, int count, List<CEntityInstance>? old, PlayerVisibility real, bool detail, int drop, int add)
+    {
+        if (++stamp == int.MaxValue)
+        {
+            Array.Clear(realMark);
+            Array.Clear(refMark);
+            Array.Clear(doneMark);
+            stamp = 1;
+        }
+
+        var result = new Result();
+
+        if (newFiltered)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                if (indices[i] != drop && InRange(indices[i]))
+                    realMark[indices[i]] = stamp;
+            }
+
+            if (InRange(add))
+                realMark[add] = stamp;
+        }
+
+        if (old != null)
+        {
+            // Upstream's OnTransmit withheld (int)entity.Index for every entity with entity.IsValid.
+            foreach (var entity in old)
+            {
+                if (!entity.IsValid)
+                    continue;
+
+                int index = (int)entity.Index;
+
+                if (!InRange(index) || refMark[index] == stamp)
+                    continue;
+
+                refMark[index] = stamp;
+
+                if (realMark[index] == stamp)
+                {
+                    result.Both++;
+                }
+                else
+                {
+                    result.OnlyOld++;
+                    Detail(detail, tick, slot, index, "old", real);
+                }
+            }
+        }
+
+        if (newFiltered)
+        {
+            for (int i = 0; i <= count; i++)
+            {
+                int index = i < count ? indices[i] : add;
+
+                if (!InRange(index) || realMark[index] != stamp || doneMark[index] == stamp)
+                    continue;
+
+                doneMark[index] = stamp;
+
+                if (refMark[index] != stamp)
+                {
+                    result.OnlyNew++;
+                    Detail(detail, tick, slot, index, "new", real);
+                }
+            }
+        }
+
+        return result;
+    }
+
+    // Withhold ignores indices outside 1..EntityLimit-1, so both sides' sets do too.
+    private static bool InRange(int index) => index > 0 && index < TransmitMask.EntityLimit;
+
+    private void Detail(bool detail, int tick, int slot, int index, string side, PlayerVisibility real)
+    {
+        if (!detail || detailsLeft <= 0)
+            return;
+
+        detailsLeft--;
+        logger.LogInformation("{Message}", CompareProbe.Describe(tick, slot, index, side, real, reference));
+    }
+
+    // Recompares one recipient with one index dropped from the fork's set (one held by both) and one added (held by
+    // neither): it must give exactly only_old + 1 and only_new + 1. The injected result never enters the counters.
+    private void Selftest(int tick, int slot, int[] indices, int count, List<CEntityInstance> old, PlayerVisibility real, Result clean)
+    {
+        int cleanStamp = stamp;
+        int drop = -1, add = -1;
+
+        for (int i = 0; i < count && drop < 0; i++)
+        {
+            if (InRange(indices[i]) && realMark[indices[i]] == cleanStamp && refMark[indices[i]] == cleanStamp)
+                drop = indices[i];
+        }
+
+        for (int index = TransmitMask.EntityLimit - 1; index > 0 && add < 0; index--)
+        {
+            if (realMark[index] != cleanStamp && refMark[index] != cleanStamp)
+                add = index;
+        }
+
+        if (drop < 0 || add < 0)
+            return;
+
+        selftestPending = false;
+        var injected = CompareSets(tick, slot, true, indices, count, old, real, false, drop, add);
+        bool pass = injected.OnlyOld - clean.OnlyOld == 1 && injected.OnlyNew - clean.OnlyNew == 1 && clean.Both - injected.Both == 1;
+        logger.LogInformation("{Message}", string.Create(CultureInfo.InvariantCulture,
+            $"[awh-compare] selftest tick={tick} recipient={slot} dropped={drop} added={add} clean: both={clean.Both} only_new={clean.OnlyNew} only_old={clean.OnlyOld} injected: both={injected.Both} only_new={injected.OnlyNew} only_old={injected.OnlyOld} -> {(pass ? "PASS" : "FAIL")} (expected only_new +1, only_old +1, both -1)"));
+    }
+
+    private void Fail(Exception error)
+    {
+        window.RefErrors++;
+        total.RefErrors++;
+        passOpen = false;
+        armed = false;
+
+        if (errorLogs < MaxErrorLogs)
+        {
+            errorLogs++;
+            logger.LogError(error, "[awh-compare] reference or comparison error {Count}; the real filter is unaffected; counting resumes at the next joint reset.", errorLogs);
+        }
+
+        try
+        {
+            reference.Reset();
+        }
+        catch (Exception)
+        {
+            // The reference stays unarmed; the real filter is unaffected either way.
+        }
+    }
+
+    private struct Result
+    {
+        public int Both;
+        public int OnlyNew;
+        public int OnlyOld;
+    }
+
+    private struct Counts
+    {
+        public long Passes, Skipped, Recipients, PairsNew, PairsOld, Both, OnlyNew, OnlyOld, StatusDiff, RefErrors;
+
+        public void Add(in Counts pass)
+        {
+            Passes += pass.Passes;
+            Recipients += pass.Recipients;
+            PairsNew += pass.PairsNew;
+            PairsOld += pass.PairsOld;
+            Both += pass.Both;
+            OnlyNew += pass.OnlyNew;
+            OnlyOld += pass.OnlyOld;
+            StatusDiff += pass.StatusDiff;
+        }
+
+        public readonly string Format(bool armed) => string.Create(CultureInfo.InvariantCulture,
+            $"passes={Passes} recipients={Recipients} pairs_hidden={PairsNew}/{PairsOld} entities_both={Both} only_new={OnlyNew} only_old={OnlyOld} status_diff={StatusDiff} ref_errors={RefErrors} armed={(armed ? 1 : 0)} unarmed_passes={Skipped}");
+    }
+}

@@ -40,7 +40,14 @@ public sealed partial class Plugin
     private HookResult OnPlayerSpawn(EventPlayerSpawn _) => ResetVisibility();
     private HookResult OnHeDetonate(EventHegrenadeDetonate e)
     {
-        visibility?.OnSmokeExplosion(new(e.X, e.Y, e.Z), Core.Engine.GlobalVars.CurrentTime);
+        if (visibility == null)
+            return HookResult.Continue;
+
+        // Read once (in upstream's argument order) so the awh_compare reference gets exactly the real one's values.
+        System.Numerics.Vector3 center = new(e.X, e.Y, e.Z);
+        float time = Core.Engine.GlobalVars.CurrentTime;
+        visibility.OnSmokeExplosion(center, time);
+        compare?.OnSmokeExplosion(center, time);
         return HookResult.Continue;
     }
     private HookResult OnPlayerDeath(EventPlayerDeath _) => ResetVisibility();
@@ -60,21 +67,21 @@ public sealed partial class Plugin
 
     private HookResult ResetVisibility()
     {
-        visibility?.Reset();
+        ResetFilter();
         return HookResult.Continue;
     }
 
     private void OnMapLoad(IOnMapLoadEvent e)
     {
         roundEnded = false;
-        visibility?.Reset();
+        ResetFilter();
         ConfigureTransmitConvar();
         SetMap(e.MapName, Core.Engine.WorkshopId);
     }
 
     private void OnMapUnload(IOnMapUnloadEvent _)
     {
-        visibility?.Reset();
+        ResetFilter();
         mapLoaded = false;
         mapUnloading = true;
         physicsReady = false;
@@ -102,7 +109,7 @@ public sealed partial class Plugin
         mapName = identity;
         physicsReady = false;
         maps?.ChangeMap(identity);
-        visibility?.Reset();
+        ResetFilter();
 
         if (config.Enabled)
         {
@@ -132,7 +139,7 @@ public sealed partial class Plugin
 
         if (!ReferenceEquals(previous, maps.Current))
         {
-            visibility?.Reset();
+            ResetFilter();
         }
     }
 
@@ -141,6 +148,8 @@ public sealed partial class Plugin
         // Each OnTick closes the previous tick's measurements.
         if (Perf.Enabled)
             Perf.EndTick(Core.Logger);
+
+        compare?.Tick();
 
         long started = Perf.Start();
         TickGame();

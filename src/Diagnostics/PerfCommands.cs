@@ -11,6 +11,7 @@ public sealed partial class Plugin
         // Raw names: the server console types them without SwiftlyS2's sw_ prefix.
         commands.Add(Core.Command.RegisterCommand("awh_perf", OnPerfCommand, true));
         commands.Add(Core.Command.RegisterCommand("awh_test_bot_viewers", OnBotViewersCommand, true));
+        commands.Add(Core.Command.RegisterCommand("awh_compare", OnCompareCommand, true));
     }
 
     private void UnregisterCommands()
@@ -66,17 +67,17 @@ public sealed partial class Plugin
             case "2":
                 TestSwitches.BotViewers = true;
                 TestSwitches.TickDriver = true;
-                visibility?.Reset();
+                ResetFilter();
                 break;
             case "1":
                 TestSwitches.BotViewers = true;
                 TestSwitches.TickDriver = false;
-                visibility?.Reset();
+                ResetFilter();
                 break;
             case "0":
                 TestSwitches.BotViewers = false;
                 TestSwitches.TickDriver = false;
-                visibility?.Reset();
+                ResetFilter();
                 break;
             case "":
                 break;

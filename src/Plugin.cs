@@ -80,7 +80,7 @@ public sealed partial class Plugin : BasePlugin
 
         if (!Config.CanFilterWithConvar(dontTransmit?.ValueAsString))
         {
-            visibility.Reset();
+            ResetFilter();
             return;
         }
 
@@ -89,7 +89,7 @@ public sealed partial class Plugin : BasePlugin
 
         if (rules == null || rules.WarmupPeriod || rules.FreezePeriod || roundEnded)
         {
-            visibility.Reset();
+            ResetFilter();
             return;
         }
 
@@ -98,6 +98,7 @@ public sealed partial class Plugin : BasePlugin
         long begin = Perf.Start();
         visibility.BeginFrame(tick, map);
         Perf.Stop(PerfSection.BeginFrame, begin);
+        compare?.BeginPass(visibility);
 
         long evaluate = Perf.Start();
 
@@ -124,6 +125,7 @@ public sealed partial class Plugin : BasePlugin
             long hidden = Perf.Start();
             bool filtered = visibility.TryGetHidden(slot, tick, out var indices);
             Perf.Stop(PerfSection.Hidden, hidden);
+            compare?.Capture(slot, filtered, indices);
             if (!filtered)
                 continue;
 
@@ -138,6 +140,9 @@ public sealed partial class Plugin : BasePlugin
 
             Perf.Stop(PerfSection.Withhold, withhold, PerfCounter.Withheld, withheld);
         }
+
+        // awh_compare: upstream's pipeline on the same pass, after every withhold above (reads only, never throws).
+        compare?.RunTransmit(infos, count, tick, map, visibility);
     }
 
     // Test only (awh_test_bot_viewers 2): OnTransmit's evaluation and TryGetHidden for bot viewers, timed as a transmit
@@ -153,7 +158,7 @@ public sealed partial class Plugin : BasePlugin
             var rules = Core.EntitySystem.GetGameRules();
             if (rules == null || rules.WarmupPeriod || rules.FreezePeriod || roundEnded)
             {
-                visibility.Reset();
+                ResetFilter();
                 return;
             }
 
@@ -162,13 +167,15 @@ public sealed partial class Plugin : BasePlugin
             long begin = Perf.Start();
             visibility.BeginFrame(tick, map);
             Perf.Stop(PerfSection.BeginFrame, begin);
+            compare?.BeginPass(visibility);
 
             long evaluate = Perf.Start();
             visibility.EvaluateBots(tick, map);
             Perf.Stop(PerfSection.Evaluate, evaluate);
 
             // The recipient half too (TryGetHidden per bot slot, timed as hidden), without withholding: there are no infos.
-            visibility.MeasureHiddenForBots(tick);
+            visibility.MeasureHiddenForBots(tick, compare);
+            compare?.RunTick(tick, map, visibility);
         }
         catch (Exception error)
         {
@@ -187,7 +194,14 @@ public sealed partial class Plugin : BasePlugin
 
         faulted = true;
 
+        ResetFilter();
+    }
+
+    // Every reset of the filter. While awh_compare is on, the upstream reference is reset at the same moment.
+    private void ResetFilter()
+    {
         visibility?.Reset();
+        compare?.OnReset();
     }
 
     public override void Unload()
@@ -200,7 +214,8 @@ public sealed partial class Plugin : BasePlugin
         maps?.Dispose();
         maps = null;
 
-        visibility?.Reset();
+        ResetFilter();
+        compare = null;
 
         if (previousConvarValue != null && dontTransmit != null && Config.CanFilterWithConvar(dontTransmit.ValueAsString))
         {
