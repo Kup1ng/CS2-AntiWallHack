@@ -221,8 +221,9 @@ internal sealed class PlayerVisibility
 
         // Ownership alone also matches thrown projectiles. Only equipment (CEconEntity) belongs in a player's hidden
         // bundle, world grenades must keep transmitting. CEconEntity derives from CBaseEntity, so this is upstream's
-        // CBaseEntity walk filtered by `is CEconEntity`, in the same order. The add condition is a conjunction of side-effect-free reads of the entity's own memory and
-        // SwiftlyS2's entity table, so testing the cheap owner lookup before the owner handle's IsValid changes nothing.
+        // CBaseEntity walk filtered by `is CEconEntity`, in the same order. The add condition is a conjunction of
+        // side-effect-free reads of the entity's own memory and SwiftlyS2's entity table, so testing the cheap owner
+        // lookup before the owner handle's IsValid changes nothing.
         foreach (CBaseEntity entity in core.EntitySystem.GetAllEntitiesByClass<CEconEntity>())
         {
             walked++;
