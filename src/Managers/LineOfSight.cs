@@ -221,6 +221,28 @@ internal sealed class LineOfSight
                     long scan = Perf.Start();
                     unknownHit = trace.EntitiesToIgnore.Any(ignored => ignored.Address == entity.Address);
                     Perf.Stop(PerfSection.IgnoreScan, scan);
+
+                    if (Perf.Enabled)
+                    {
+                        long addr = Perf.Start();
+                        nint hitAddress = entity.Address;
+                        Perf.Stop(PerfSection.AddressRead, addr);
+
+                        long loop = Perf.Start();
+                        var list = trace.EntitiesToIgnore;
+                        bool found = false;
+                        for (int i = 0; i < list.Count; i++)
+                        {
+                            if (list[i].Address == hitAddress)
+                            {
+                                found = true;
+                                break;
+                            }
+                        }
+                        Perf.Stop(PerfSection.IgnoreLoop, loop);
+                        if (found != unknownHit)
+                            Perf.Count(PerfCounter.HitTests, 1000000);
+                    }
                 }
             }
             Perf.Stop(PerfSection.HitEntity, tested);
