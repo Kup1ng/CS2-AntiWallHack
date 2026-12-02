@@ -25,7 +25,10 @@ internal sealed class LineOfSight
         BeginTick();
     }
 
-    private TraceParams trace = new()
+    // Typed as the parameter of ITraceManager.TraceShapeLine (in TraceParams?), so the field goes by reference instead
+    // of through a ~200-byte Nullable temporary per call. ignored and ignoredOwners are its two lists (reference types, read
+    // once here), so filling them never copies the struct.
+    private TraceParams? trace = new TraceParams
     {
         // Visibility is blocked by solid geometry, not transparent windows,
         // player hitboxes, clip brushes, or carried equipment.
@@ -33,6 +36,9 @@ internal sealed class LineOfSight
         InteractExclude = MaskTrace.Player | MaskTrace.Hitbox | MaskTrace.Trigger | MaskTrace.PlayerClip | MaskTrace.NpcClip | MaskTrace.Window | MaskTrace.CarriedObject | MaskTrace.CarriedWeapon,
         ShouldHitEntity = ShouldHit
     };
+
+    private readonly List<CEntityInstance> ignored;
+    private readonly List<CEntityInstance> ignoredOwners;
 
     private static bool ShouldHit(CEntityInstance entity)
     {
@@ -90,6 +96,8 @@ internal sealed class LineOfSight
         this.core = core;
         this.settings = settings;
         smoke = new SmokeManager(core, settings);
+        ignored = trace!.Value.EntitiesToIgnore;
+        ignoredOwners = trace.Value.OwnersToIgnore;
     }
 
     public void OnSmokeExplosion(System.Numerics.Vector3 center, float time) => smoke.OnExplosion(center, time);
@@ -126,10 +134,10 @@ internal sealed class LineOfSight
             return;
         }
 
-        trace.EntitiesToIgnore.Clear();
-        trace.EntitiesToIgnore.AddRange(viewer.Entities);
-        trace.OwnersToIgnore.Clear();
-        trace.OwnersToIgnore.Add(viewer.Pawn);
+        ignored.Clear();
+        ignored.AddRange(viewer.Entities);
+        ignoredOwners.Clear();
+        ignoredOwners.Add(viewer.Pawn);
         var wanted = new Vector(requested.X, requested.Y, requested.Z);
         var endpoint = viewer.Eye + wanted;
 
@@ -164,17 +172,17 @@ internal sealed class LineOfSight
         }
 
         long ignoring = Perf.Start();
-        trace.EntitiesToIgnore.Clear();
+        ignored.Clear();
 
-        trace.EntitiesToIgnore.AddRange(viewer.Entities);
-        trace.EntitiesToIgnore.AddRange(target.Entities);
+        ignored.AddRange(viewer.Entities);
+        ignored.AddRange(target.Entities);
 
-        trace.OwnersToIgnore.Clear();
+        ignoredOwners.Clear();
         
-        trace.OwnersToIgnore.Add(viewer.Pawn);
-        trace.OwnersToIgnore.Add(target.Pawn);
+        ignoredOwners.Add(viewer.Pawn);
+        ignoredOwners.Add(target.Pawn);
         Perf.Stop(PerfSection.Ignore, ignoring);
-        Perf.Count(PerfCounter.IgnoreLength, trace.EntitiesToIgnore.Count);
+        Perf.Count(PerfCounter.IgnoreLength, ignored.Count);
         worldIgnored = world != null && (HoldsWorld(viewer, world) || HoldsWorld(target, world));
 
         int viewerSlot = viewer.Slot;
@@ -269,7 +277,7 @@ internal sealed class LineOfSight
                     else
                     {
                         long scan = Perf.Start();
-                        unknownHit = HoldsAddress(trace.EntitiesToIgnore, entity.Address);
+                        unknownHit = HoldsAddress(ignored, entity.Address);
                         Perf.Stop(PerfSection.IgnoreScan, scan);
 
                         // A world not seen yet, or one SwiftlyS2 re-registered under a new wrapper, is cached here.
