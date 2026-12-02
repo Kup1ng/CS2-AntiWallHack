@@ -5,7 +5,7 @@ using Microsoft.Extensions.Logging;
 
 namespace AntiWallHack;
 
-[PluginMetadata(Id = "AntiWallHack", Name = "AntiWallHack", Version = "1.0.3-perf7-smoke4", Author = "M1K@c", Description = "Server-side visibility and smoke filtering for enemies.")]
+[PluginMetadata(Id = "AntiWallHack", Name = "AntiWallHack", Version = "1.0.3-perf7-smoke5", Author = "M1K@c", Description = "Server-side visibility and smoke filtering for enemies.")]
 public sealed partial class Plugin : BasePlugin
 {
     private Config config = new();

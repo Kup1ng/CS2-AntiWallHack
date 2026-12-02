@@ -130,6 +130,16 @@ Upstream turns smoke filtering off on any server binary it has not checked by ha
 
 A smoke that fails a per-smoke check hides nobody and is logged (`Smoke at (...) not used`); wall filtering is never affected. After a CS2 update, `awh_smoke_probe spawn` then `awh_smoke_probe scan` (server console) prints the anchors, the checks and sight-line tests through and beside a smoke.
 
+## Smoke speed (fork)
+
+The smoke check returns the same bits as upstream's for every line; only its speed changes:
+
+- `SmokeOcclusion.Prepare` turns each captured volume into one float per cell (1 for an opaque cell, else density / 50 clamped to 0..1, as upstream computes it during the walk) and a 512-bit map of the 4x4x4 blocks that hold a cell above 0.1. The walk (`Contribution`) does upstream's float operations in upstream's order, keeps its state in locals, and skips the cells of clear blocks, which upstream's walk reads and ignores.
+- A box around the occupied blocks, one cell wider on each side, lets a line that misses it return 0 without walking: upstream's walk over it would end with nothing accumulated. Lines with a coordinate beyond 65536 units always walk, because there the walk's float error could exceed the margin.
+- `ClipFast` is upstream's box clip with X, Y and Z read directly instead of through `Vector3`'s indexer, which cost about 1.3 us per call on the test server (12 ns after).
+
+On the test server (build 2000951, 10 bot viewers, 4 to 6 probe smokes on the players) a walk went from about 15.5 to 3.9 us and a whole smoke line from about 41 to 15 us. Upstream's walk (`ContributionUpstream`) and `Clip` stay in the source for the test tools: `awh_smoke_probe check on|off` compares every walk the filter makes with upstream's, `awh_smoke_probe sweep N` compares N lines per live smoke (including axis-parallel and very long ones), and `awh_smoke_probe record` then `awh_smoke_probe replay` times recorded game lines and compares `ClipFast` with `Clip`, including NaN, infinite and edge values.
+
 ## Compare harness (fork test tool)
 
 Test builds of this fork (version `1.0.3-perf7-compare`) carry a copy of upstream's pipeline (commit 94270dd: `PlayerVisibility`, `LineOfSight` and `PlayerSnapshot` under `src/Reference/`, unchanged except for the `awh_test_bot_viewers` switch in its `Eligible`). While compare is on, the copy runs after every pass of the fork's filter (each CheckTransmit call, and each tick-driven pass of `awh_test_bot_viewers 2`) on the same tick, with the same viewers in the same order. It has its own snapshots, pair state, trace budget and smoke state, and it never withholds anything. For each recipient the harness compares whether each side filters that recipient at all, and the set of entity indices each side would withhold. After each pass it also compares the two pipelines' internal state: every pair verdict and deadline (64x64), the trace and budget-skip counts, and the smoke filter's state. Every filter reset and HE detonation reaches both sides. The fork's withholds do not change, and with compare off the only added cost is a null test.

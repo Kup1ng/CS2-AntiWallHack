@@ -28,6 +28,9 @@ internal sealed class SmokeVolume
 internal static class SmokeOcclusion
 {
     public static bool Finite(Vector3 p) => float.IsFinite(p.X) && float.IsFinite(p.Y) && float.IsFinite(p.Z);
+
+    private static bool WorldSized(Vector3 p) => MathF.Abs(p.X) <= 65536 && MathF.Abs(p.Y) <= 65536 && MathF.Abs(p.Z) <= 65536;
+
     public static int Morton(int x, int y, int z)
     {
         int result = 0;
@@ -193,7 +196,10 @@ internal static class SmokeOcclusion
         if (scale <= 0 || direction.LengthSquared() < 1e-8f || !ClipFast(volume.Center, origin, direction, out float entry, out float exit)) return 0;
 
         // No cell above 0.1 near the segment: upstream's walk would end with accumulated == 0 and return 0 * scale.
-        if (!Touches(volume.OccupiedMin, volume.OccupiedMax, origin, direction, entry, exit)) return 0;
+        // The box's one-cell margin covers the walk's float error only for world-sized lines: past about 1e8 units its
+        // steps drift by more than a cell (review of 2026-12-03), so lines with a coordinate beyond 65536 (CS2's world
+        // ends at 16384) always walk.
+        if (WorldSized(origin) && WorldSized(target) && !Touches(volume.OccupiedMin, volume.OccupiedMax, origin, direction, entry, exit)) return 0;
 
         var minimum = volume.Center - new Vector3(320);
 

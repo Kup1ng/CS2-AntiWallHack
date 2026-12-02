@@ -237,8 +237,8 @@ public sealed partial class Plugin
     }
 
     // Every live smoke: `lines` deterministic pseudo-random sight lines through and around its 640-unit box (ends up to
-    // 500 units outside it, some vertical or axis-parallel, advances 0 to 0.5 s), each walked by the fast and by
-    // upstream's Contribution; the two floats must be bit-identical. Also times both walks.
+    // 500 units outside it, some vertical or axis-parallel, some from 5000 units to 1e8 away, advances 0 to 0.5 s),
+    // each walked by the fast and by upstream's Contribution; the two floats must be bit-identical. Also times both walks.
     private void SweepSmokes(int lines)
     {
         float now = Core.Engine.GlobalVars.CurrentTime;
@@ -272,6 +272,15 @@ public sealed partial class Plugin
                     case 5: b = new Vector3(a.X, a.Y, b.Z); break;
                     case 6: b = new Vector3(b.X, a.Y, a.Z); break;
                     case 7: b = new Vector3(a.X, b.Y, a.Z); break;
+                }
+
+                // Long lines ending near the box: from 5000 to 60000 units away (the box shortcut applies), and one in
+                // 64 from up to 1e8 away (past 65536 the walk always runs, as upstream's).
+                if (i % 16 == 9 || i % 64 == 41)
+                {
+                    var away = Vector3.Normalize(new Vector3(random.NextSingle() - 0.5f, random.NextSingle() - 0.5f, random.NextSingle() - 0.5f) + new Vector3(1e-3f));
+                    float distance = i % 64 == 41 ? MathF.Pow(10, 5 + random.NextSingle() * 3) : 5000 + random.NextSingle() * 55000;
+                    a = b + away * distance;
                 }
 
                 float advance = (i % 3) switch { 0 => 0, 1 => 0.25f, _ => random.NextSingle() * 0.5f };
