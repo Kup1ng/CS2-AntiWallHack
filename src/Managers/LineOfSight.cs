@@ -30,8 +30,14 @@ internal sealed class LineOfSight
         // player hitboxes, clip brushes, or carried equipment.
         InteractWith = MaskTrace.Solid,
         InteractExclude = MaskTrace.Player | MaskTrace.Hitbox | MaskTrace.Trigger | MaskTrace.PlayerClip | MaskTrace.NpcClip | MaskTrace.Window | MaskTrace.CarriedObject | MaskTrace.CarriedWeapon,
-        ShouldHitEntity = IsOccluder
+        ShouldHitEntity = ShouldHit
     };
+
+    private static bool ShouldHit(CEntityInstance entity)
+    {
+        Perf.Count(PerfCounter.FilterCalls);
+        return IsOccluder(entity);
+    }
 
     private static bool IsOccluder(CEntityInstance entity) => entity.IsValid && entity is not CCSPlayerPawn && entity is not CCSPlayerController && entity is not CEconEntity && entity.DesignerName != "player";
 
@@ -92,7 +98,9 @@ internal sealed class LineOfSight
         }
 
         Traces++;
+        long traced = Perf.Start();
         var hit = core.Trace.TraceShapeLine(viewer.Eye, endpoint, trace);
+        Perf.Stop(PerfSection.Trace, traced);
         viewer.EyeLead = wanted * CornerPrediction.ClipScale(length, hit.Fraction, hit.StartInSolid);
 
         if (viewer.Cell >= 0)
@@ -108,6 +116,7 @@ internal sealed class LineOfSight
 
         if (map.Blocked(viewer.Cell, viewer.PeekCell, target.Cell))
         {
+            Perf.Count(PerfCounter.VisBlocked);
             return DirectVisibility.Hidden;
         }
 
@@ -141,7 +150,11 @@ internal sealed class LineOfSight
             preferred %= 12;
         }
 
-        if (IsSmokeHidden(viewer, targetSlot, eyeLead, sampleCount, preferred))
+        long smoked = Perf.Start();
+        bool smokeHidden = IsSmokeHidden(viewer, targetSlot, eyeLead, sampleCount, preferred);
+        Perf.Stop(PerfSection.Smoke, smoked);
+
+        if (smokeHidden)
         {
             return DirectVisibility.Hidden;
         }
@@ -166,7 +179,9 @@ internal sealed class LineOfSight
                 return DirectVisibility.Unknown;
             }
 
+            long traced = Perf.Start();
             var hit = core.Trace.TraceShapeLine(start, end, trace);
+            Perf.Stop(PerfSection.Trace, traced);
 
             if (!VisibilityRules.IsOccluded(hit.Fraction, hit.StartInSolid))
             {

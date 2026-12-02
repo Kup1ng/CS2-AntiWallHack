@@ -60,6 +60,7 @@ internal sealed class PlayerVisibility
             Reset();
 
         frameTick = tick;
+        Perf.Count(PerfCounter.FrameTicks);
 
         Array.Clear(players);
         Array.Clear(evaluated);
@@ -70,6 +71,9 @@ internal sealed class PlayerVisibility
         pairs.BeginTick();
         sight.BeginTick();
         HiddenPairs = 0;
+
+        long snapshot = Perf.Start();
+        int built = 0;
 
         foreach (var player in core.PlayerManager.GetAllValidPlayers())
         {
@@ -111,10 +115,14 @@ internal sealed class PlayerVisibility
             
             frame.Entities.Add(pawn);
 
+            long children = Perf.Start();
             var seen = new HashSet<nint>();
             var scene = pawn.CBodyComponent?.SceneNode;
 
             frame.Complete = scene != null && CollectChildren(scene.Child, frame.Entities, seen, 0);
+            Perf.Stop(PerfSection.Scene, children);
+
+            long owned = Perf.Start();
 
             if (pawn.WeaponServices is { } weapons)
             {
@@ -129,9 +137,12 @@ internal sealed class PlayerVisibility
                 frame.Complete = false;
             }
 
+            Perf.Stop(PerfSection.Weapons, owned);
             players[slot] = frame;
+            built++;
         }
 
+        Perf.Stop(PerfSection.Snapshot, snapshot, PerfCounter.Players, built);
         CollectOwnedEquipment();
 
         for (int i = 0; i < 64; i++)
@@ -147,6 +158,8 @@ internal sealed class PlayerVisibility
     private void CollectOwnedEquipment()
     {
         // Include owned equipment that is not parented into the scene tree.
+        long started = Perf.Start();
+        int walked = 0;
         var owners = new Dictionary<uint, PlayerSnapshot>();
 
         foreach (var frame in players)
@@ -157,6 +170,8 @@ internal sealed class PlayerVisibility
 
         foreach (var entity in core.EntitySystem.GetAllEntitiesByClass<CBaseEntity>())
         {
+            walked++;
+
             // Ownership alone also matches thrown projectiles. Only equipment belongs
             // in a player's hidden bundle, world grenades must keep transmitting.
             if (entity is not CEconEntity || !entity.IsValid || !entity.OwnerEntity.IsValid)
@@ -164,6 +179,8 @@ internal sealed class PlayerVisibility
 
             if (owners.TryGetValue(entity.OwnerEntity.EntityIndex, out var owner) && entity != owner.Pawn) owner.Entities.Add(entity);
         }
+
+        Perf.Stop(PerfSection.Equipment, started, PerfCounter.Walked, walked);
     }
 
     private static bool CollectChildren(CGameSceneNode? node, List<CEntityInstance> entities, HashSet<nint> seen, int depth)
@@ -232,6 +249,7 @@ internal sealed class PlayerVisibility
         }
 
         evaluated[slot] = true;
+        int queried = 0, held = 0, hiddenResults = 0;
 
         for (int offset = 0; offset < 64; offset++)
         {
@@ -245,10 +263,26 @@ internal sealed class PlayerVisibility
 
             if (pairs.NeedsQuery(slot, other, tick))
             {
-                var value = target.Complete && Live(target.Player, target.Pawn) ? sight.Check(viewer, target, map) : DirectVisibility.Unknown;
+                queried++;
+                var value = target.Complete && Live(target.Player, target.Pawn) ? CheckTimed(viewer, target, map) : DirectVisibility.Unknown;
+                hiddenResults += value == DirectVisibility.Hidden ? 1 : 0;
                 pairs.CompleteQuery(slot, other, tick, settings.VisibleGraceTicks, value);
             }
+            else
+            {
+                held++;
+            }
         }
+
+        Perf.CountViewer(queried, held, hiddenResults);
+    }
+
+    private DirectVisibility CheckTimed(PlayerSnapshot viewer, PlayerSnapshot target, VisibilityMap map)
+    {
+        long started = Perf.Start();
+        var value = sight.Check(viewer, target, map);
+        Perf.Stop(PerfSection.Check, started);
+        return value;
     }
 
     // Build masks only after every recipient has had its ordinary evaluation.
@@ -276,6 +310,7 @@ internal sealed class PlayerVisibility
 
             result.AddRange(target.Entities);
             HiddenPairs++;
+            Perf.Count(PerfCounter.HiddenPairs);
         }
 
         return result;

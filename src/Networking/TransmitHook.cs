@@ -24,7 +24,10 @@ internal sealed unsafe class TransmitHook : IDisposable
         
         hook = function.AddHook(next => (self, infos, count, union, unknown, networkables, indices, entities) =>
         {
+            long engine = Perf.Start();
             next()(self, infos, count, union, unknown, networkables, indices, entities);
+            Perf.Stop(PerfSection.Engine, engine);
+            Perf.BeginTransmit();
             try
             {
                 post(infos, count);
@@ -33,6 +36,7 @@ internal sealed unsafe class TransmitHook : IDisposable
             {
                 failure(error);
             }
+            Perf.EndTransmit(count);
         });
     }
 

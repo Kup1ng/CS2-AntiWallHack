@@ -112,6 +112,13 @@ public sealed partial class Plugin
 
     private void OnWorldUpdate()
     {
+        long started = Perf.Start();
+        UpdateWorld();
+        Perf.Stop(PerfSection.WorldUpdate, started);
+    }
+
+    private void UpdateWorld()
+    {
         if (!config.Enabled || maps == null || !mapLoaded)
         {
             return;
@@ -130,6 +137,17 @@ public sealed partial class Plugin
     }
 
     private void OnGameTick()
+    {
+        // Each OnTick closes the previous tick's measurements.
+        if (Perf.Enabled)
+            Perf.EndTick(Core.Logger);
+
+        long started = Perf.Start();
+        TickGame();
+        Perf.Stop(PerfSection.GameTick, started);
+    }
+
+    private void TickGame()
     {
         if (!config.Enabled || mapUnloading || physicsReady || Core.EntitySystem.GetGameRules() == null)
         {

@@ -74,6 +74,8 @@ public sealed partial class Plugin : BasePlugin
         if (faulted || !config.Enabled || visibility == null || maps?.Current is not { } map || infos == 0 || count is < 1 or > 64)
             return;
 
+        long gate = Perf.Start();
+
         if (!Config.CanFilterWithConvar(dontTransmit?.ValueAsString))
         {
             visibility.Reset();
@@ -81,6 +83,7 @@ public sealed partial class Plugin : BasePlugin
         }
 
         var rules = Core.EntitySystem.GetGameRules();
+        Perf.Stop(PerfSection.Gate, gate);
 
         if (rules == null || rules.WarmupPeriod || rules.FreezePeriod || roundEnded)
         {
@@ -90,7 +93,11 @@ public sealed partial class Plugin : BasePlugin
 
         int tick = Core.Engine.GlobalVars.TickCount;
 
+        long begin = Perf.Start();
         visibility.BeginFrame(tick, map);
+        Perf.Stop(PerfSection.BeginFrame, begin);
+
+        long evaluate = Perf.Start();
 
         // A fresh reverse-direction reveal can cancel an earlier hide in this batch.
         for (int offset = 0; offset < count; offset++)
@@ -102,20 +109,29 @@ public sealed partial class Plugin : BasePlugin
             }
         }
 
+        Perf.Stop(PerfSection.Evaluate, evaluate);
+
         for (int i = 0; i < count; i++)
         {
             if (!TransmitInfo.TryRead(((nint*)infos)[i], out int slot, out nint primary, out nint suppressed))
                 continue;
 
+            long hidden = Perf.Start();
             var entities = visibility.GetHidden(slot, tick);
+            Perf.Stop(PerfSection.Hidden, hidden);
             if (entities == null)
                 continue;
 
+            long withhold = Perf.Start();
+            int withheld = 0;
+
             foreach (var entity in entities)
             {
-                if (entity.IsValid)
-                    TransmitMask.Withhold((uint*)primary, (uint*)suppressed, (int)entity.Index);
+                if (entity.IsValid && TransmitMask.Withhold((uint*)primary, (uint*)suppressed, (int)entity.Index))
+                    withheld++;
             }
+
+            Perf.Stop(PerfSection.Withhold, withhold, PerfCounter.Withheld, withheld);
         }
     }
 
