@@ -20,6 +20,7 @@ internal sealed class LineOfSight
 
     public void Reset()
     {
+        world = null;
         Array.Clear(preferredSamples);
         BeginTick();
     }
@@ -37,6 +38,27 @@ internal sealed class LineOfSight
     {
         Perf.Count(PerfCounter.FilterCalls);
         return IsOccluder(entity);
+    }
+
+    // The world entity's wrapper, once a trace on this map hit it as an occluder. Nearly every occluded trace hits the
+    // world, and testing it again each time (IsOccluder's schema reads and a scan of the ignore list, run with cold caches
+    // between native traces) cost several times the trace itself: about 86% of Check in the fork's measurement of
+    // 2026-12-02 with 10 viewers. SwiftlyS2 hands out one wrapper per live entity address, so a hit on the world is the
+    // same object; a deleted or replaced world gives a different object and takes the full test again. Cleared by Reset.
+    private CEntityInstance? world;
+
+    // Whether this Check's ignore list holds the world's address (set once per Check, not per trace).
+    private bool worldIgnored;
+
+    private static bool HoldsAddress(List<CEntityInstance> entities, nint address)
+    {
+        for (int i = 0; i < entities.Count; i++)
+        {
+            if (entities[i].Address == address)
+                return true;
+        }
+
+        return false;
     }
 
     private static bool IsOccluder(CEntityInstance entity) => entity.IsValid && entity is not CCSPlayerPawn && entity is not CCSPlayerController && entity is not CEconEntity && entity.DesignerName != "player";
@@ -134,6 +156,7 @@ internal sealed class LineOfSight
         trace.OwnersToIgnore.Add(target.Pawn);
         Perf.Stop(PerfSection.Ignore, ignoring);
         Perf.Count(PerfCounter.IgnoreLength, trace.EntitiesToIgnore.Count);
+        worldIgnored = world != null && HoldsAddress(trace.EntitiesToIgnore, world.Address);
 
         int viewerSlot = viewer.Player.PlayerID;
         int targetSlot = target.Player.PlayerID;
@@ -207,41 +230,35 @@ internal sealed class LineOfSight
             if (hit.Entity is { } entity)
             {
                 Perf.Count(PerfCounter.HitTests);
-                if (Perf.Enabled && entity.Index == 0)
-                    Perf.Count(PerfCounter.WorldHits);
-                long occ = Perf.Start();
-                bool occluder = IsOccluder(entity);
-                Perf.Stop(PerfSection.Occluder, occ);
-                if (!occluder)
+
+                if (world != null && ReferenceEquals(entity, world))
                 {
-                    unknownHit = true;
+                    // The world entity: an occluder, ignored only if this check's ignore list holds its address.
+                    Perf.Count(PerfCounter.WorldHits);
+                    unknownHit = worldIgnored;
                 }
                 else
                 {
-                    long scan = Perf.Start();
-                    unknownHit = trace.EntitiesToIgnore.Any(ignored => ignored.Address == entity.Address);
-                    Perf.Stop(PerfSection.IgnoreScan, scan);
+                    long occ = Perf.Start();
+                    bool occluder = IsOccluder(entity);
+                    Perf.Stop(PerfSection.Occluder, occ);
 
-                    if (Perf.Enabled)
+                    if (!occluder)
                     {
-                        long addr = Perf.Start();
-                        nint hitAddress = entity.Address;
-                        Perf.Stop(PerfSection.AddressRead, addr);
+                        unknownHit = true;
+                    }
+                    else
+                    {
+                        long scan = Perf.Start();
+                        unknownHit = HoldsAddress(trace.EntitiesToIgnore, entity.Address);
+                        Perf.Stop(PerfSection.IgnoreScan, scan);
 
-                        long loop = Perf.Start();
-                        var list = trace.EntitiesToIgnore;
-                        bool found = false;
-                        for (int i = 0; i < list.Count; i++)
+                        // A world not seen yet, or one SwiftlyS2 re-registered under a new wrapper, is cached here.
+                        if (!unknownHit && entity.Index == 0)
                         {
-                            if (list[i].Address == hitAddress)
-                            {
-                                found = true;
-                                break;
-                            }
+                            world = entity;
+                            worldIgnored = false;
                         }
-                        Perf.Stop(PerfSection.IgnoreLoop, loop);
-                        if (found != unknownHit)
-                            Perf.Count(PerfCounter.HitTests, 1000000);
                     }
                 }
             }
