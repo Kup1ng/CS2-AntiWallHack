@@ -4,22 +4,25 @@ using SwiftlyS2.Shared.SchemaDefinitions;
 
 namespace AntiWallHack;
 
+// One player's state for one frame. PlayerVisibility keeps one object per slot and rebuilds it with Build, which sets
+// every field (a rebuilt object is indistinguishable from a new one). Snapshots are reachable only through
+// PlayerVisibility.players, which is cleared at every new frame, so no reference outlives its frame.
 internal sealed class PlayerSnapshot
 {
-    public required IPlayer Player { get; init; }
-    public required CCSPlayerPawn Pawn { get; init; }
-    public required Vector Origin { get; init; }
-    public required Vector Eye { get; init; }
-    public required Vector Mins { get; init; }
-    public required Vector Maxs { get; init; }
-    public required Vector Velocity { get; init; }
-    public required QAngle Angles { get; init; }
-    public required byte Team { get; init; }
+    public IPlayer Player { get; private set; } = null!;
+    public CCSPlayerPawn Pawn { get; private set; } = null!;
+    public Vector Origin { get; private set; }
+    public Vector Eye { get; private set; }
+    public Vector Mins { get; private set; }
+    public Vector Maxs { get; private set; }
+    public Vector Velocity { get; private set; }
+    public QAngle Angles { get; private set; }
+    public byte Team { get; private set; }
     // players[] index, equal to Player.PlayerID (a get-only property set once in SwiftlyS2's Player constructor).
-    public required int Slot { get; init; }
+    public int Slot { get; private set; }
     // Pawn.Index read when the snapshot was built: Entity.EntityHandle.EntityIndex of the same identity.
-    public required uint PawnIndex { get; init; }
-    public ulong Buttons { get; init; }
+    public uint PawnIndex { get; private set; }
+    public ulong Buttons { get; private set; }
     public int Cell { get; set; } = -1;
     public int PeekCell { get; set; } = -1;
     public bool PredictionReady { get; set; }
@@ -30,4 +33,28 @@ internal sealed class PlayerSnapshot
     // Live() of this snapshot as last computed by PlayerVisibility, valid only while LivePass is the current pass.
     public long LivePass;
     public bool LiveValue;
+
+    public void Build(IPlayer player, CCSPlayerPawn pawn, Vector origin, Vector eye, Vector mins, Vector maxs, Vector velocity, QAngle angles, byte team, int slot, uint pawnIndex, ulong buttons)
+    {
+        Player = player;
+        Pawn = pawn;
+        Origin = origin;
+        Eye = eye;
+        Mins = mins;
+        Maxs = maxs;
+        Velocity = velocity;
+        Angles = angles;
+        Team = team;
+        Slot = slot;
+        PawnIndex = pawnIndex;
+        Buttons = buttons;
+        Cell = -1;
+        PeekCell = -1;
+        PredictionReady = false;
+        EyeLead = default;
+        Entities.Clear();
+        Complete = true;
+        LivePass = 0;
+        LiveValue = false;
+    }
 }

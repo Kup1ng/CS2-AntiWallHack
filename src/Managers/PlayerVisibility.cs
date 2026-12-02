@@ -10,6 +10,12 @@ internal sealed class PlayerVisibility
     private readonly ISwiftlyCore core;
     private readonly Config settings;
     private readonly PlayerSnapshot?[] players = new PlayerSnapshot?[64];
+    // One reusable snapshot per slot; players[slot] points at pool[slot] only for slots built in the current frame.
+    private readonly PlayerSnapshot?[] pool = new PlayerSnapshot?[64];
+    // Scratch collections reused by BeginFrame: the scene walk's visited nodes (one player at a time) and the pawn
+    // index to snapshot map of CollectOwnedEquipment; each is cleared before use.
+    private readonly HashSet<nint> seen = new();
+    private readonly Dictionary<uint, PlayerSnapshot> owners = new();
     private readonly List<CEntityInstance>[] hidden = Enumerable.Range(0, 64) .Select(_ => new List<CEntityInstance>()).ToArray();
 
     private readonly bool[] evaluated = new bool[64];
@@ -141,21 +147,9 @@ internal sealed class PlayerVisibility
                 pairs.Invalidate(slot, tick, settings.VisibleGraceTicks);
             }
 
-            var frame = new PlayerSnapshot
-            {
-                Player = player,
-                Pawn = pawn,
-                Origin = origin,
-                Eye = eye,
-                Mins = mins,
-                Maxs = maxs,
-                Team = team,
-                Slot = slot,
-                PawnIndex = pawnIdentity.EntityHandle.EntityIndex,
-                Velocity = velocity,
-                Angles = angles,
-                Buttons = ReadButtons(pawn)
-            };
+            // ReadButtons (which may log once) still runs after every skip test, as in upstream's initializer.
+            var frame = pool[slot] ??= new PlayerSnapshot();
+            frame.Build(player, pawn, origin, eye, mins, maxs, velocity, angles, team, slot, pawnIdentity.EntityHandle.EntityIndex, ReadButtons(pawn));
 
             if (VisibilityMap.TrustHull(new(mins.X, mins.Y, mins.Z), new(maxs.X, maxs.Y, maxs.Z), eye.Z - origin.Z, settings.BoundsPadding, (pawn.Flags & 1) != 0))
             {
@@ -165,7 +159,7 @@ internal sealed class PlayerVisibility
             frame.Entities.Add(pawn);
 
             long children = Perf.Start();
-            var seen = new HashSet<nint>();
+            seen.Clear();
 
             // scene is the same wrapper upstream re-read here (the body component's cached SceneNode wrapper, same node).
             frame.Complete = CollectChildren(scene.Child, frame.Entities, seen, 0);
@@ -175,8 +169,13 @@ internal sealed class PlayerVisibility
 
             if (pawn.WeaponServices is { } weapons)
             {
-                foreach (var handle in weapons.MyWeapons)
+                // foreach copied the vector struct into its iterator and yielded this[i] for i < Count of that copy.
+                var list = weapons.MyWeapons;
+
+                for (int i = 0; i < list.Count; i++)
                 {
+                    var handle = list[i];
+
                     if (handle.Value is { IsValid: true } weapon)
                         frame.Entities.Add(weapon);
                 }
@@ -212,7 +211,7 @@ internal sealed class PlayerVisibility
         // Include owned equipment that is not parented into the scene tree.
         long started = Perf.Start();
         int walked = 0;
-        var owners = new Dictionary<uint, PlayerSnapshot>();
+        owners.Clear();
 
         foreach (var frame in players)
         {
