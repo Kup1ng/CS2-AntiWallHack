@@ -346,6 +346,35 @@ internal sealed class CompareHarness : IHiddenSink
             return;
         }
 
+        // Internal state, so a divergence the recipients never turn into a withhold still shows (for example pairs of
+        // viewers that are not compared recipients, such as bots without an info in awh_test_bot_viewers 1).
+        int cells = CompareProbe.PairDiff(real, reference, out int viewer, out int target);
+
+        if (cells != 0)
+        {
+            pass.PairDiff = cells < 0 ? 1 : cells;
+
+            if (detailsLeft > 0)
+            {
+                detailsLeft--;
+                logger.LogInformation("{Message}", cells < 0
+                    ? $"[awh-compare] pair tick={tick} unreadable"
+                    : CompareProbe.PairLine(tick, cells, viewer, target, real, reference));
+            }
+        }
+
+        if (real.Traces != reference.Traces || real.BudgetSkips != reference.BudgetSkips)
+        {
+            pass.TraceDiff = 1;
+
+            if (detailsLeft > 0)
+            {
+                detailsLeft--;
+                logger.LogInformation("{Message}", string.Create(CultureInfo.InvariantCulture,
+                    $"[awh-compare] traces tick={tick} new={real.Traces}/skips={real.BudgetSkips} old={reference.Traces}/skips={reference.BudgetSkips}"));
+            }
+        }
+
         // Smoke coverage: the fork's smoke check had at least one active smoke volume on this tick.
         if (CompareProbe.SmokeVolumes(realSmoke) > 0)
             pass.SmokePasses = 1;
@@ -543,7 +572,7 @@ internal sealed class CompareHarness : IHiddenSink
 
     private struct Counts
     {
-        public long Passes, Skipped, Recipients, PairsNew, PairsOld, Both, OnlyNew, OnlyOld, StatusDiff, RefErrors, SmokePasses, SmokeDiff;
+        public long Passes, Skipped, Recipients, PairsNew, PairsOld, Both, OnlyNew, OnlyOld, StatusDiff, RefErrors, SmokePasses, SmokeDiff, PairDiff, TraceDiff;
 
         public void Add(in Counts pass)
         {
@@ -557,9 +586,11 @@ internal sealed class CompareHarness : IHiddenSink
             StatusDiff += pass.StatusDiff;
             SmokePasses += pass.SmokePasses;
             SmokeDiff += pass.SmokeDiff;
+            PairDiff += pass.PairDiff;
+            TraceDiff += pass.TraceDiff;
         }
 
         public readonly string Format(bool armed) => string.Create(CultureInfo.InvariantCulture,
-            $"passes={Passes} recipients={Recipients} pairs_hidden={PairsNew}/{PairsOld} entities_both={Both} only_new={OnlyNew} only_old={OnlyOld} status_diff={StatusDiff} smoke_diff={SmokeDiff} ref_errors={RefErrors} smoke_passes={SmokePasses} armed={(armed ? 1 : 0)} unarmed_passes={Skipped}");
+            $"passes={Passes} recipients={Recipients} pairs_hidden={PairsNew}/{PairsOld} entities_both={Both} only_new={OnlyNew} only_old={OnlyOld} status_diff={StatusDiff} pair_diff={PairDiff} trace_diff={TraceDiff} smoke_diff={SmokeDiff} ref_errors={RefErrors} smoke_passes={SmokePasses} armed={(armed ? 1 : 0)} unarmed_passes={Skipped}");
     }
 }

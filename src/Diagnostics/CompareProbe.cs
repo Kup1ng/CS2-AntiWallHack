@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Numerics;
 using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using SwiftlyS2.Shared.SchemaDefinitions;
 
 namespace AntiWallHack;
@@ -168,6 +170,51 @@ internal static class CompareProbe
         return string.Create(CultureInfo.InvariantCulture,
             $"[awh-compare] mismatch tick={tick} recipient={slot} team={Team(real, old, slot)} entity={index} name={name} withheld_by={withheldBy} owner={owner} {pairs}");
     }
+
+    /// <summary>
+    /// The (viewer, target) cells where the two pipelines' PairVisibility differs in value or deadline, all 64x64 of
+    /// them; the first such cell in row order goes to viewer and target. -1 when reflection cannot reach the arrays.
+    /// </summary>
+    public static int PairDiff(PlayerVisibility real, Reference.PlayerVisibility old, out int viewer, out int target)
+    {
+        viewer = target = -1;
+
+        if (RealPairs?.GetValue(real) is not PairVisibility a || OldPairs?.GetValue(old) is not PairVisibility b ||
+            PairValues?.GetValue(a) is not DirectVisibility[,] newValues || PairValues.GetValue(b) is not DirectVisibility[,] oldValues ||
+            PairDeadlines?.GetValue(a) is not long[,] newDeadlines || PairDeadlines.GetValue(b) is not long[,] oldDeadlines)
+            return -1;
+
+        // Fast path: both arrays equal byte for byte (the usual case), checked as flat spans.
+        if (Bytes(newValues).SequenceEqual(Bytes(oldValues)) && Bytes(newDeadlines).SequenceEqual(Bytes(oldDeadlines)))
+            return 0;
+
+        int diff = 0;
+
+        for (int v = 0; v < newValues.GetLength(0); v++)
+        {
+            for (int t = 0; t < newValues.GetLength(1); t++)
+            {
+                if (newValues[v, t] != oldValues[v, t] || newDeadlines[v, t] != oldDeadlines[v, t])
+                {
+                    if (diff++ == 0)
+                    {
+                        viewer = v;
+                        target = t;
+                    }
+                }
+            }
+        }
+
+        return diff;
+    }
+
+    /// <summary>One pair_diff detail line: both pipelines' value, deadline and Hidden for viewer -> target.</summary>
+    public static string PairLine(int tick, int cells, int viewer, int target, PlayerVisibility real, Reference.PlayerVisibility old) =>
+        string.Create(CultureInfo.InvariantCulture,
+            $"[awh-compare] pair tick={tick} cells={cells} viewer={viewer} target={target} new={Pair(RealPairs?.GetValue(real), viewer, target, tick)} old={Pair(OldPairs?.GetValue(old), viewer, target, tick)}");
+
+    private static ReadOnlySpan<byte> Bytes<T>(T[,] array) where T : unmanaged =>
+        MemoryMarshal.CreateReadOnlySpan(ref MemoryMarshal.GetArrayDataReference(array), array.Length * Unsafe.SizeOf<T>());
 
     private static CEntityInstance? Find(List<CEntityInstance> entities, int index)
     {
