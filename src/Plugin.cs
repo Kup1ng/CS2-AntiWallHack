@@ -210,7 +210,9 @@ public sealed partial class Plugin : BasePlugin
     {
         visibility?.Reset();
         compare?.OnReset();
-        peek?.OnFilterReset();
+        // A stopped probe stays frozen at `off` for status/report; `awh_peek on` always builds a new one.
+        if (PeekProbe.Active)
+            peek?.OnFilterReset();
     }
 
     public override void Unload()

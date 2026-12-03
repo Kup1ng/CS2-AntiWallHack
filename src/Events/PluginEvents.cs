@@ -70,7 +70,9 @@ public sealed partial class Plugin
             int tick = Core.Engine.GlobalVars.TickCount;
             visibility.InvalidatePlayer(slot, tick);
             compare?.OnInvalidatePlayer(slot, tick);
-            peek?.OnInvalidate(slot);
+
+            if (PeekProbe.Active)
+                peek?.OnInvalidate(slot);
         }
 
         return HookResult.Continue;
