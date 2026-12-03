@@ -23,8 +23,14 @@ internal enum PeekSight : byte
 /// </summary>
 internal sealed class PeekTrace
 {
-    /// <summary>Truth points per target: eye, head top, weapon tip, then 4 heights x (4 corners + 4 edge midpoints).</summary>
+    /// <summary>
+    /// Truth points per target: eye, head top, then 4 heights x (4 corners + 4 edge midpoints), then the weapon tip
+    /// last, so the tip is the first point in sight only when no body point is.
+    /// </summary>
     public const int TruthPoints = 35;
+
+    /// <summary>Index of the weapon-tip truth point (the last one).</summary>
+    public const int WeaponTipPoint = TruthPoints - 1;
 
     /// <summary>Names of the truth points, for the event lines.</summary>
     public static readonly string[] PointNames = BuildNames();
@@ -96,7 +102,7 @@ internal sealed class PeekTrace
 
         for (int i = 0; i < TruthPoints; i++)
         {
-            if (Clear(viewer.Eye, points[start + i]))
+            if (Trace(viewer.Eye, points[start + i]) == LineResult.Clear)
             {
                 point = i;
                 return PeekSight.Visible;
@@ -108,8 +114,9 @@ internal sealed class PeekTrace
 
     /// <summary>
     /// Re-runs the filter's own sample lines (padded box, eye and eye + lead, LineOfSight's rule) for a pair the filter
-    /// hid without VIS: Visible means a line is clear, so the verdict came from smoke; Hidden means every line is
-    /// blocked by walls (smoke not ruled out). Skipped when the budget cannot cover every line.
+    /// hid without VIS: Visible means a line is clear or indeterminate (LineOfSight.Check would have answered Visible or
+    /// Unknown there, never Hidden), so the verdict came from smoke; Hidden means every line is blocked by walls (smoke
+    /// not ruled out). Skipped when the budget cannot cover every line.
     /// </summary>
     public PeekSight FilterLines(PlayerSnapshot viewer, PlayerSnapshot target, float padding)
     {
@@ -136,7 +143,7 @@ internal sealed class PeekTrace
         {
             var from = viewer.Eye + (i >= 12 ? lead : new Vector());
 
-            if (Clear(from, padded[i % 12]))
+            if (Trace(from, padded[i % 12]) != LineResult.Blocked)
                 return PeekSight.Visible;
         }
 
@@ -153,14 +160,25 @@ internal sealed class PeekTrace
         ignoredOwners.Add(target.Pawn);
     }
 
-    // LineOfSight's rule: an unoccluded line is clear when it did not start in solid and reached at least 99%; an
-    // occluded line still counts as clear when it hit an entity that is not an occluder or is on the ignore list.
-    private bool Clear(Vector from, Vector to)
+    // How one line came out under LineOfSight's rule.
+    private enum LineResult : byte
+    {
+        Blocked,
+        Clear,
+        // Not occluded but not clear either (start in solid, fraction 0, or not finite): LineOfSight.Check answers
+        // Unknown for such a line.
+        Indeterminate
+    }
+
+    // LineOfSight's rule: an unoccluded line is clear when it did not start in solid and reached at least 99%, and
+    // indeterminate otherwise; an occluded line still counts as clear when it hit an entity that is not an occluder or
+    // is on the ignore list (Check answers Unknown there, which the probe reads the same as clear).
+    private LineResult Trace(Vector from, Vector to)
     {
         if (!Finite(from) || !Finite(to))
         {
             Indeterminate++;
-            return false;
+            return LineResult.Indeterminate;
         }
 
         Used++;
@@ -172,15 +190,18 @@ internal sealed class PeekTrace
             bool clear = !hit.StartInSolid && float.IsFinite(hit.Fraction) && hit.Fraction >= 0.99f && hit.Fraction <= 1;
 
             if (!clear)
+            {
                 Indeterminate++;
+                return LineResult.Indeterminate;
+            }
 
-            return clear;
+            return LineResult.Clear;
         }
 
         if (hit.Entity is { } entity && (!LineOfSight.PeekOccludes(entity) || Holds(entity.Address)))
-            return true;
+            return LineResult.Clear;
 
-        return false;
+        return LineResult.Blocked;
     }
 
     private bool Holds(nint address)
@@ -196,7 +217,7 @@ internal sealed class PeekTrace
 
     // The target's unpadded collision hull, inset 1 unit on X and Y so a player touching a wall does not put the end
     // of every corner line inside the wall. Heights: 2 units above the hull's floor, 35% and 70% of the eye height,
-    // and the eye height. Built once per target per tick.
+    // and the eye height. The weapon tip (eye + forward * 40) comes last. Built once per target per tick.
     private Vector[] TruthFor(PlayerSnapshot target, int tick)
     {
         int start = target.Slot * TruthPoints;
@@ -213,7 +234,6 @@ internal sealed class PeekTrace
         int n = start;
         truth[n++] = target.Eye;
         truth[n++] = o + new Vector(xm, ym, Math.Max(eyeHeight + 4, target.Maxs.Z - 1));
-        truth[n++] = target.Eye + forward * 40;
 
         Span<float> heights = [eyeHeight, eyeHeight * 0.7f, eyeHeight * 0.35f, target.Mins.Z + 2];
 
@@ -229,12 +249,13 @@ internal sealed class PeekTrace
             truth[n++] = o + new Vector(x1, ym, z);
         }
 
+        truth[n] = target.Eye + forward * 40;
         return truth;
     }
 
     private static string[] BuildNames()
     {
-        var names = new List<string> { "eye", "head_top", "weapon_tip" };
+        var names = new List<string> { "eye", "head_top" };
         string[] levels = ["eye_h", "chest", "knee", "feet"];
         string[] spots = ["corner_x-y-", "corner_x+y-", "corner_x-y+", "corner_x+y+", "mid_y-", "mid_y+", "mid_x-", "mid_x+"];
 
@@ -244,6 +265,7 @@ internal sealed class PeekTrace
                 names.Add(level + ":" + spot);
         }
 
+        names.Add("weapon_tip");
         return [.. names];
     }
 

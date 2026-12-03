@@ -276,7 +276,7 @@ internal sealed partial class PeekProbe
 
         Streaks++;
         StreaksBy[(int)reason]++;
-        StreaksByPoint[Math.Clamp(point, 0, 3)]++;
+        StreaksByPoint[point switch { 0 => 0, 1 => 1, PeekTrace.WeaponTipPoint => 2, _ => 3 }]++;
         events[eventNext++ % EventCapacity] = e;
         return e;
     }

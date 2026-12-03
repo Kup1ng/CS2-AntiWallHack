@@ -25,7 +25,8 @@ internal sealed partial class PeekProbe
     public long FalseHiddenTicks { get; private set; }
     public long Streaks { get; private set; }
     public long[] StreaksBy { get; } = new long[4];
-    // By the first truth point found in sight at the streak's start: eye, head top, weapon tip, hull (any other point).
+    // By the first truth point found in sight at the streak's start: eye, head top, weapon tip (only when no body point
+    // was in sight), hull (any other point).
     public long[] StreaksByPoint { get; } = new long[4];
     public StreakHistogram LateStreaks { get; } = new();
     public StreakHistogram UnseenStreaks { get; } = new();
