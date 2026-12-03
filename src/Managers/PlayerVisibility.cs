@@ -5,7 +5,7 @@ using SwiftlyS2.Shared.SchemaDefinitions;
 
 namespace AntiWallHack;
 
-internal sealed class PlayerVisibility
+internal sealed partial class PlayerVisibility
 {
     private readonly ISwiftlyCore core;
     private readonly Config settings;

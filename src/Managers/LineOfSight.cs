@@ -5,7 +5,7 @@ using SwiftlyS2.Shared.SchemaDefinitions;
 
 namespace AntiWallHack;
 
-internal sealed class LineOfSight
+internal sealed partial class LineOfSight
 {
     private const int MaxTracesPerTick = 4096;
     private const float SmokeBoundsPadding = 28;

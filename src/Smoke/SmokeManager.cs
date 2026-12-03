@@ -5,7 +5,7 @@ using SwiftlyS2.Shared.SchemaDefinitions;
 
 namespace AntiWallHack;
 
-internal sealed class SmokeManager
+internal sealed partial class SmokeManager
 {
     private readonly ISwiftlyCore core;
     private readonly Config settings;
