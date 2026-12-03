@@ -68,7 +68,7 @@ internal sealed class VisibilityLoader : IDisposable
 
                     if (observed != stamp)
                     {
-                        throw new InvalidDataException("VIS table changed during validation; retrying");
+                        throw new InvalidDataException("VIS table changed during validation, retrying");
                     }
 
                     Current = loaded;
@@ -125,16 +125,20 @@ internal sealed class VisibilityLoader : IDisposable
                         cancellation = new CancellationTokenSource();
                         var token = cancellation.Token;
                         string identity = map;
-                        
+                        // Release 1.0.5: the worker leaves the game thread's CPU (Linux only, see WorkerAffinity).
+                        int gameCpu = WorkerAffinity.CaptureGameCpu();
+
                         pending = Task.Factory.StartNew(() =>
                         {
+                            WorkerAffinity.ApplyToWorker(gameCpu);
+
                             try
                             {
                                 Thread.CurrentThread.Priority = ThreadPriority.BelowNormal;
                             }
                             catch (Exception error)
                             {
-                                progress.Enqueue("Worker priority unchanged; reads remain throttled: " + error.Message);
+                                progress.Enqueue("Worker priority unchanged, reads remain throttled: " + error.Message);
                             }
 
                             return load(path, root, identity, token, message => progress.Enqueue(message));

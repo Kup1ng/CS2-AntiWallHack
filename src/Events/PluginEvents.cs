@@ -1,6 +1,7 @@
 using SwiftlyS2.Shared.Events;
 using SwiftlyS2.Shared.GameEventDefinitions;
 using SwiftlyS2.Shared.Misc;
+using SwiftlyS2.Shared.SchemaDefinitions;
 
 namespace AntiWallHack;
 
@@ -37,10 +38,13 @@ public sealed partial class Plugin
         eventHooks.Clear();
     }
 
-    private HookResult OnPlayerSpawn(EventPlayerSpawn _) => ResetVisibility();
+    // Release 1.0.5: spawn, death and disconnect invalidate only that player (94270dd and 1.0.4 reset the whole filter).
+    private HookResult OnPlayerSpawn(EventPlayerSpawn e) => ResetPlayer(e.UserIdController);
+
     private HookResult OnHeDetonate(EventHegrenadeDetonate e)
     {
-        if (visibility == null)
+        // Release 1.0.5 records a detonation only while the filter runs (not faulted, enabled, VIS loaded).
+        if (faulted || !config.Enabled || maps?.Current == null || visibility == null)
             return HookResult.Continue;
 
         // Read once (in upstream's argument order) so the awh_compare reference gets exactly the real one's values.
@@ -50,8 +54,26 @@ public sealed partial class Plugin
         compare?.OnSmokeExplosion(center, time);
         return HookResult.Continue;
     }
-    private HookResult OnPlayerDeath(EventPlayerDeath _) => ResetVisibility();
-    private HookResult OnPlayerDisconnect(EventPlayerDisconnect _) => ResetVisibility();
+
+    private HookResult OnPlayerDeath(EventPlayerDeath e) => ResetPlayer(e.UserIdController);
+    private HookResult OnPlayerDisconnect(EventPlayerDisconnect e) => ResetPlayer(e.UserIdController);
+
+    // Release 1.0.5's ResetPlayer: the event's controller, if valid, names the player whose slot is invalidated at the
+    // current tick. While awh_compare is on, the reference is invalidated at the same moment with the same values.
+    private HookResult ResetPlayer(CCSPlayerController? controller)
+    {
+        var player = controller != null && controller.IsValid ? Core.PlayerManager.GetPlayerFromController(controller) : null;
+
+        if (player != null && visibility != null)
+        {
+            int slot = player.PlayerID;
+            int tick = Core.Engine.GlobalVars.TickCount;
+            visibility.InvalidatePlayer(slot, tick);
+            compare?.OnInvalidatePlayer(slot, tick);
+        }
+
+        return HookResult.Continue;
+    }
 
     private HookResult OnRoundStart(EventRoundStart _)
     {
@@ -76,7 +98,12 @@ public sealed partial class Plugin
         roundEnded = false;
         ResetFilter();
         ConfigureTransmitConvar();
-        SetMap(e.MapName, Core.Engine.WorkshopId);
+
+        // Release 1.0.5: keep the map OnServerSpawn or OnTick already resolved (same last path segment, physics ready).
+        if (!physicsReady || mapName.Split('/')[^1] != e.MapName.Split('/')[^1])
+        {
+            SetEngineMap(e.MapName);
+        }
     }
 
     private void OnMapUnload(IOnMapUnloadEvent _)
@@ -115,6 +142,12 @@ public sealed partial class Plugin
         {
             maps?.Tick(false, Environment.TickCount64);
         }
+    }
+
+    // Release 1.0.5: a map named by the engine, resolved against the game files (stock map or workshop id hint).
+    private void SetEngineMap(string name)
+    {
+        SetMap(MapIdentity.ResolveEngineMap(Core.GameFilesDirectory, name, Core.Engine.WorkshopId), "");
     }
 
     private void OnWorldUpdate()
@@ -170,7 +203,7 @@ public sealed partial class Plugin
 
         if (!mapLoaded)
         {
-            SetMap(Core.Engine.GlobalVars.MapName.ToString(), Core.Engine.WorkshopId);
+            SetEngineMap(Core.Engine.GlobalVars.MapName.ToString());
         }
         
         physicsReady = mapLoaded;

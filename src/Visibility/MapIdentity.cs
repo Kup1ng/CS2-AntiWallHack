@@ -4,6 +4,29 @@ internal static class MapIdentity
 {
     public static bool Token(string value) => value.Length is > 0 and <= 128 && value.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-');
 
+    // Release 1.0.5: the identity of a map named by the engine (OnMapLoad, GlobalVars.MapName). A workshop path resolves
+    // as is; a stock map (its maps/<name>.vpk exists under root) resolves without an addon; any other name resolves with
+    // the workshop id hint (WorkshopId, "0" meaning none).
+    public static string ResolveEngineMap(string root, string map, string workshopHint)
+    {
+        if (map.StartsWith("workshop/", StringComparison.Ordinal))
+        {
+            return Resolve(map);
+        }
+
+        if (!Token(map))
+        {
+            return "";
+        }
+
+        if (File.Exists(Path.Combine(root, "maps", map + ".vpk")))
+        {
+            return Resolve(map);
+        }
+
+        return Resolve(map, workshopHint == "0" ? "" : workshopHint);
+    }
+
     public static string Resolve(string map, string addon = "")
     {
         if (map.StartsWith("workshop/", StringComparison.Ordinal))
