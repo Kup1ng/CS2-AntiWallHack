@@ -6,9 +6,11 @@ public sealed class Config
 {
     public bool Enabled { get; set; } = true;
     public bool Debug { get; set; } = false;
+    // 1.0.5: also filter teammates (FFA servers set mp_teammates_are_enemies instead; either one turns it on).
+    public bool FilterTeammates { get; set; } = false;
     public bool SmokeOcclusion { get; set; } = true;
     public int VisibleGraceTicks { get; set; } = 20;
-    public float BoundsPadding { get; set; } = 28;
+    public float BoundsPadding { get; set; } = 32;
     public bool CornerPrediction { get; set; } = true;
     public float CornerPredictionSeconds { get; set; } = 0.1f;
     public float CornerMaxDistance { get; set; } = 32;
@@ -42,17 +44,7 @@ public sealed class Config
         return value;
     }
 
-    internal const string DefaultText = """
-    {
-      "Enabled": true,
-      "Debug": false,
-      "SmokeOcclusion": true,
-      "VisibleGraceTicks": 20,
-      "BoundsPadding": 28,
-      "CornerPrediction": true,
-      "CornerPredictionSeconds": 0.1,
-      "CornerMaxDistance": 32
-    }
-    """;
+    // Exactly release 1.0.5's text (LF line breaks whatever the checkout's line endings are).
+    internal const string DefaultText = "{\n  \"Enabled\": true,\n  \"Debug\": false,\n  \"FilterTeammates\": false,\n  \"SmokeOcclusion\": true,\n  \"VisibleGraceTicks\": 20,\n  \"BoundsPadding\": 32,\n  \"CornerPrediction\": true,\n  \"CornerPredictionSeconds\": 0.1,\n  \"CornerMaxDistance\": 32\n}";
 }
 
