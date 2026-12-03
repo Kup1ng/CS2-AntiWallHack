@@ -44,7 +44,7 @@ AntiWallHack aims to reduce the enemy information available to wallhacks. When a
 ---
 
 > [!NOTE]
-> Teammates, dead or spectator viewers, warmup, freeze time and ended rounds are not filtered. Bots can be enemy targets, but the plugin does not filter what bot viewers receive. Enemies outside the selected nearest group are left untouched.
+> Dead or spectator viewers, warmup, freeze time and ended rounds are not filtered. Teammates are not filtered unless `FilterTeammates` is true or the server sets `mp_teammates_are_enemies` (free for all). Bots can be targets, but the plugin does not filter what bot viewers receive. Enemies outside the selected nearest group are left untouched.
 
 ## Requirements
 
@@ -101,9 +101,10 @@ The included config.jsonc contains:
 {
   "Enabled": true,
   "Debug": false,
+  "FilterTeammates": false,
   "SmokeOcclusion": true,
   "VisibleGraceTicks": 20,
-  "BoundsPadding": 28,
+  "BoundsPadding": 32,
   "CornerPrediction": true,
   "CornerPredictionSeconds": 0.1,
   "CornerMaxDistance": 32
@@ -119,6 +120,37 @@ Larger `BoundsPadding` and `CornerPrediction` values can make enemies available 
 Open paths can finish after one ray, fully blocked enemies can need all 12 sample rays, plus another 12 for predicted positions when players move.
 
 The plugin reuses visibility decisions within the same tick. If the shared trace budget runs out, it leaves affected enemies available instead of hiding them without a completed check. A smaller budget can reduce trace work but also reduce filtering coverage.
+
+## Fork base: release 1.0.5
+
+This fork follows ZusDev's **release 1.0.5** (`AntiWallHack.zip` of the 1.0.5 GitHub release), not the source on GitHub. The 1.0.5 source is not published, and the GitHub source (commit 94270dd) is not what the 1.0.4 release was built from either. The release DLLs were decompiled with ilspycmd (the plugin is GPL-3.0, so its code may be studied and ported) and compared with a build of 94270dd decompiled the same way. In this README and in the code comments, "upstream" means the 1.0.5 release.
+
+What 1.0.4 already had over 94270dd:
+
+- each viewer-enemy check needs both players live and complete, and a live **bot** target is also checked in the other direction (the bot as viewer). A clear line from the bot to the human keeps the bot visible to that human for the grace window;
+- more Linux server binaries on the smoke list.
+
+What 1.0.5 adds over 1.0.4, all ported:
+
+- `FilterTeammates` (default `false`), also on when `mp_teammates_are_enemies` is `1` or `true`; a change resets the filter;
+- `BoundsPadding` default 32 (was 28);
+- player spawn, death and disconnect invalidate only that player instead of resetting the whole filter (round start and end, map changes and freeze time still reset everything);
+- the check no longer needs the viewer's own attachments to be complete (only the target's);
+- on map load, an engine map name is resolved against the game files (stock map or workshop id), and a map already resolved is kept;
+- the CheckTransmit vtable index comes from SwiftlyS2's gamedata entry `CSource2GameEntities::CheckTransmit` (1..128, else the plugin does not load);
+- HE detonations are recorded only while the filter runs; a reset also empties the trace's ignore lists;
+- the attachment walk refuses a null node; snapshots are pooled; the VIS loader's worker thread is kept off the game thread's CPU on Linux;
+- reworded log lines and a longer smoke binary list.
+
+The 1.0.5 release notes also mention an `mp_playerid` change. It is not in the 1.0.5 DLL (its only convar reads are `sv_enable_donttransmit` and `mp_teammates_are_enemies`), so the fork does not have it.
+
+What the fork keeps different from 1.0.5:
+
+- speed work that withholds exactly what 1.0.5 withholds (each equivalence is explained in the code comments, and `awh_compare` checks it on a live server);
+- the smoke layout proof below instead of the binary list (the list only labels the log line);
+- test-only diagnostics: `awh_perf`, `awh_test_bot_viewers`, `awh_compare`, `awh_smoke_probe`.
+
+The plugin version is `1.0.5-ace.N`.
 
 ## Smoke filtering on new CS2 builds (fork)
 
@@ -142,11 +174,11 @@ On the test server (build 2000951, 10 bot viewers, 4 to 6 probe smokes on the pl
 
 ## Compare harness (fork test tool)
 
-Test builds of this fork (version `1.0.3-perf7-compare`) carry a copy of upstream's pipeline (commit 94270dd: `PlayerVisibility`, `LineOfSight` and `PlayerSnapshot` under `src/Reference/`, unchanged except for the `awh_test_bot_viewers` switch in its `Eligible`). While compare is on, the copy runs after every pass of the fork's filter (each CheckTransmit call, and each tick-driven pass of `awh_test_bot_viewers 2`) on the same tick, with the same viewers in the same order. It has its own snapshots, pair state, trace budget and smoke state, and it never withholds anything. For each recipient the harness compares whether each side filters that recipient at all, and the set of entity indices each side would withhold. After each pass it also compares the two pipelines' internal state: every pair verdict and deadline (64x64), the trace and budget-skip counts, and the smoke filter's state. Every filter reset and HE detonation reaches both sides. The fork's withholds do not change, and with compare off the only added cost is a null test.
+The fork carries a copy of upstream's pipeline (release 1.0.5, ported from the decompiled DLL: `PlayerVisibility`, `LineOfSight` and `PlayerSnapshot` under `src/Reference/`, unchanged except for the `awh_test_bot_viewers` switch in its `Eligible` and two counters). While compare is on, the copy runs after every pass of the fork's filter (each CheckTransmit call, and each tick-driven pass of `awh_test_bot_viewers 2`) on the same tick, with the same viewers in the same order. It has its own snapshots, pair state, trace budget and smoke state, and it never withholds anything. For each recipient the harness compares whether each side filters that recipient at all, and the set of entity indices each side would withhold. After each pass it also compares the two pipelines' internal state: every pair verdict and deadline (64x64), the trace and budget-skip counts, and the smoke filter's state. Every filter reset, per-player invalidation (spawn, death, disconnect) and HE detonation reaches both sides. The fork's withholds do not change, and with compare off the only added cost is a null test.
 
 Server console commands (not saved):
 
-- `awh_compare on` starts the reference. Creating it runs the smoke filter's start-up check again (it only logs the server binary). Counting starts at the next filter reset (round start, death, spawn, freeze time, warmup) at which smoke filtering is on in both pipelines or off in both. At that reset the harness copies the fork's smoke memory (recent HE detonations and the smoke cooldown, the only state a reset keeps) into the reference and checks that the two are equal. If smoke is on in only one pipeline, it logs `smoke_state_diff: not arming` and does not count. `armed=1` in the log line shows that counting has started.
+- `awh_compare on` starts the reference. Creating it runs the smoke filter's start-up check again (it only logs the server binary). Counting starts at the next filter reset (round start or end, freeze time, warmup, map change) at which smoke filtering is on in both pipelines or off in both. At that reset the harness copies the fork's smoke memory (recent HE detonations and the smoke cooldown, the only state a reset keeps) into the reference and checks that the two are equal. If smoke is on in only one pipeline, it logs `smoke_state_diff: not arming` and does not count. `armed=1` in the log line shows that counting has started.
 - `awh_compare status` prints the totals since `on`.
 - `awh_compare selftest` waits for the next recipient that both sides filter and that has a hidden entity in both sets. It compares that recipient again with one index dropped from the harness's copy of the fork's set and one index added to it. The `selftest` line must say `PASS` (only_new +1, only_old +1). Real withholding is never touched.
 - `awh_compare off` logs the totals and stops.
@@ -154,7 +186,7 @@ Server console commands (not saved):
 Every 5 s the log gets one line for the last 5 s, followed by the totals since `on`:
 
 ```text
-[awh-compare] passes=.. recipients=.. pairs_hidden=fork/upstream entities_both=.. only_new=.. only_old=.. status_diff=.. pair_diff=.. trace_diff=.. smoke_diff=.. ref_errors=.. smoke_passes=.. vacuous=0|1 armed=1 unarmed_passes=.. smoke=fork/upstream | since on: ...
+[awh-compare] passes=.. recipients=.. pairs_hidden=fork/upstream entities_both=.. only_new=.. only_old=.. status_diff=.. pair_diff=.. trace_diff=.. smoke_diff=.. ref_errors=.. smoke_passes=.. reverse=.. same_team_hidden=.. vacuous=0|1 armed=1 unarmed_passes=.. smoke=fork/upstream teammates=0|1 | since on: ...
 ```
 
 - `only_new` counts entities the fork withholds and upstream does not (the fork hides a visible enemy). `only_old` counts entities upstream withholds and the fork does not (the fork leaks an enemy). `status_diff` counts recipients that one side filtered and the other did not.
@@ -162,6 +194,7 @@ Every 5 s the log gets one line for the last 5 s, followed by the totals since `
 - `pair_diff` counts pair cells (viewer, target) whose verdict or deadline differs, including viewers that are not compared recipients. `trace_diff` counts passes with a different trace or budget-skip count. `smoke_diff` counts passes after which the two smoke filters' state differs.
 - `ref_errors` counts exceptions inside the reference or the comparison; the first 5 are logged with their stack. They never reach the real filter, and counting pauses until the next filter reset. In production upstream would have stopped filtering at such an exception, so any `ref_errors` fails the run.
 - `smoke=fork/upstream` shows whether smoke filtering is on in each pipeline (1 on, 0 off). `smoke_passes` counts passes in which the fork's smoke check had at least one smoke on the map. With `smoke=0/0` or `smoke_passes=0` the run did not test the smoke path, and the result must say so.
+- `reverse` counts the reverse (bot as viewer) checks upstream entered, and `same_team_hidden` the hidden teammate pairs it returned; `teammates=1` shows that teammates are filtered. With `reverse=0` the run did not exercise the bot path; with `same_team_hidden=0` it did not exercise teammate filtering.
 - `vacuous=1` means passes were counted but no entity was withheld by either side, so nothing was really compared.
 - The first 20 mismatches on each map get their own line: `mismatch` (the tick, the recipient's slot and team, the entity's index and designer name, the side that withheld it, the owning player's slot, and both sides' pair verdict for that viewer and owner), `status`, `pair` (the first differing cell of the pass and both sides' verdict), `traces` (both sides' counts) or `smoke_state` (both sides' smoke state).
 - Recipients are the CheckTransmit recipients. With `awh_test_bot_viewers 2` they are the bot viewers. Mode 2 only runs on ticks when CS2 sends no snapshot to anyone, so it needs CSTV off (`tv_enable 0`): with CSTV on, the only recipient is the CSTV client, which neither side filters, and nothing is compared. With `awh_test_bot_viewers 1`, both sides evaluate bots as viewers, but only real recipients have their withheld sets compared; the bots' pair verdicts are still compared through `pair_diff`. Mode 1 without a human compares no sets.
