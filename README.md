@@ -158,7 +158,7 @@ What the newer 1.0.5 build adds over the 1.0.5 release, all ported. The author g
 - a human viewer's corner lead is compensated for its connection's latency (`NetChannel.EngineLatency`, read once per viewer per tick): up to 0.2 s of latency adds up to 0.1 s of lead time (at most 0.2 s) and up to 16 units of distance (at most the larger of the setting and 48). Bots get none. Predicted smoke samples use the compensated lead time;
 - the sample boxes are padded at most 8 units above the head (the sides keep the full padding);
 - the ignore list's addresses are kept in a hash set (the fork keeps its own exact scan, which answers the same question);
-- every pass first checks that the engine's map name and workshop id still resolve to the loaded map identity; a different one switches the map, none resets the filter; a workshop map named without its workshop path keeps its identity; with `Debug` on, each new identity line is logged once;
+- every pass first checks that the engine's map name and workshop id still resolve to the loaded map identity; a different one switches the map, none resets the filter; a workshop map named without its workshop path keeps its identity; with `Debug` on, each new identity line is logged once (the fork skips the resolve when the engine's names and the loaded identity repeat; on a map without a VIS file every pass still checks that the map's `.vpk` exists, as in that build);
 - on map load, a workshop path whose identity differs from the current one is resolved again;
 - one more Linux server binary on the smoke list (41630264);
 - the release zip also ships a `de_cbble` VIS file.

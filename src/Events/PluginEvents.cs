@@ -13,6 +13,14 @@ public sealed partial class Plugin
     // The newer 1.0.5 build's last Debug identity line, so each distinct line is logged once.
     private string lastIdentityDiagnostic = "";
 
+    // CheckRuntimeMap's last ResolveRuntime inputs and result (fork speed work). ResolveRuntime is a pure function of its
+    // three strings, so equal inputs give an equal result and the call (Token, Split, Resolve: allocations on every pass)
+    // is skipped. Null until the first call.
+    private string? runtimeCurrent;
+    private string? runtimeMap;
+    private string? runtimeAddon;
+    private string? runtimeResolved;
+
     private void RegisterEvents()
     {
         Core.Event.OnMapLoad += OnMapLoad;
@@ -176,7 +184,7 @@ public sealed partial class Plugin
 
         string map = Core.Engine.GlobalVars.MapName.ToString();
         string workshopId = Core.Engine.WorkshopId;
-        string resolved = maps?.Current != null ? MapIdentity.ResolveRuntime(mapName, map, map.StartsWith("workshop/", StringComparison.Ordinal) ? "" : workshopId) : MapIdentity.ResolveEngineMap(Core.GameFilesDirectory, map, workshopId);
+        string resolved = maps?.Current != null ? ResolveRuntime(mapName, map, map.StartsWith("workshop/", StringComparison.Ordinal) ? "" : workshopId) : MapIdentity.ResolveEngineMap(Core.GameFilesDirectory, map, workshopId);
 
         if (config.Debug)
         {
@@ -202,6 +210,21 @@ public sealed partial class Plugin
         }
 
         return true;
+    }
+
+    // MapIdentity.ResolveRuntime, memoized on its inputs (compared by content, ordinal). The ResolveEngineMap branch is not
+    // memoized: it depends on the file system (File.Exists), as in the newer 1.0.5 build.
+    private string ResolveRuntime(string current, string map, string addon)
+    {
+        if (runtimeResolved == null || current != runtimeCurrent || map != runtimeMap || addon != runtimeAddon)
+        {
+            runtimeResolved = MapIdentity.ResolveRuntime(current, map, addon);
+            runtimeCurrent = current;
+            runtimeMap = map;
+            runtimeAddon = addon;
+        }
+
+        return runtimeResolved;
     }
 
     private void OnWorldUpdate()
