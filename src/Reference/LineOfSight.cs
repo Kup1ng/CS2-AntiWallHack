@@ -1,6 +1,8 @@
-// Reference copy for the awh_compare harness (a fork test tool). Upstream ZusDev/CS2-AntiWallHack commit 94270dd,
-// src/Managers/LineOfSight.cs, kept as written. Edits versus upstream: this header and the namespace line (AntiWallHack.Reference:
-// PlayerVisibility, LineOfSight and PlayerSnapshot resolve to these copies, every other type to the shared original).
+// Reference copy for the awh_compare harness (a fork test tool): ZusDev's release 1.0.5 LineOfSight, whose source is
+// not published. This is upstream commit 94270dd's src/Managers/LineOfSight.cs (the 1.0.4 release DLL decompiles to the
+// same code) with 1.0.5's one change, Reset emptying the trace's ignore lists, checked against the 1.0.5 release DLL
+// decompiled with ilspycmd. Other edits: this header and the namespace line (AntiWallHack.Reference: PlayerVisibility,
+// LineOfSight and PlayerSnapshot resolve to these copies, every other type to the shared original).
 
 using SwiftlyS2.Shared;
 using SwiftlyS2.Shared.Natives;
@@ -24,6 +26,8 @@ internal sealed class LineOfSight
 
     public void Reset()
     {
+        trace.EntitiesToIgnore.Clear();
+        trace.OwnersToIgnore.Clear();
         Array.Clear(preferredSamples);
         BeginTick();
     }

@@ -15,7 +15,7 @@ internal interface IHiddenSink
 
 /// <summary>
 /// awh_compare (fork test tool): after each pass of the fork's pipeline, runs upstream's pipeline (AntiWallHack.Reference,
-/// commit 94270dd) on the same tick with the same viewers in the same order, as upstream's OnTransmit would, and compares
+/// ZusDev's release 1.0.5 recovered from its DLL) on the same tick with the same viewers in the same order, as upstream's OnTransmit would, and compares
 /// per recipient what each would withhold. Everything runs on the game thread after the real pass, reads only, and
 /// never throws into the caller: the real pipeline's inputs and withholds do not change.
 /// </summary>
@@ -43,6 +43,8 @@ internal sealed class CompareHarness : IHiddenSink
     private bool overflow;
     private bool passOpen;
     private int realHiddenBase;
+    private long refReverseBase;
+    private long refSameTeamBase;
 
     // Stamped index sets for one recipient's comparison: real, reference, and real indices already counted.
     private readonly int[] realMark = new int[TransmitMask.EntityLimit];
@@ -138,6 +140,8 @@ internal sealed class CompareHarness : IHiddenSink
             Prepare(map);
             reference.BeginFrame(tick, map);
             int refHiddenBase = reference.HiddenPairs;
+            refReverseBase = reference.ReverseDirections;
+            refSameTeamBase = reference.SameTeamHidden;
 
             // Upstream's evaluation order: the rotated infos, then (awh_test_bot_viewers 1|2) the bots in slot order.
             for (int offset = 0; offset < count; offset++)
@@ -187,6 +191,8 @@ internal sealed class CompareHarness : IHiddenSink
             Prepare(map);
             reference.BeginFrame(tick, map);
             int refHiddenBase = reference.HiddenPairs;
+            refReverseBase = reference.ReverseDirections;
+            refSameTeamBase = reference.SameTeamHidden;
             EvaluateBots(tick, map);
 
             Array.Fill(captureOf, -1);
@@ -243,6 +249,22 @@ internal sealed class CompareHarness : IHiddenSink
         }
     }
 
+    /// <summary>
+    /// A player_spawn, player_death or player_disconnect invalidation (release 1.0.5), handed to the reference with the
+    /// values the real filter got, at the same moment. Not a joint reset: it does not arm counting.
+    /// </summary>
+    public void OnInvalidatePlayer(int slot, int tick)
+    {
+        try
+        {
+            reference.InvalidatePlayer(slot, tick);
+        }
+        catch (Exception error)
+        {
+            Fail(error);
+        }
+    }
+
     /// <summary>Hands a HE detonation to the reference's own SmokeManager (the same values the real one got).</summary>
     public void OnSmokeExplosion(System.Numerics.Vector3 center, float time)
     {
@@ -263,12 +285,15 @@ internal sealed class CompareHarness : IHiddenSink
             return;
 
         nextReport = Stopwatch.GetTimestamp() + ReportSeconds * Stopwatch.Frequency;
-        logger.LogInformation("{Message}", "[awh-compare] " + window.Format(armed) + " " + SmokeLabel() + " | since on: " + total.Format(armed));
+        logger.LogInformation("{Message}", "[awh-compare] " + window.Format(armed) + " " + SmokeLabel() + " " + TeammatesLabel() + " | since on: " + total.Format(armed));
         window = default;
     }
 
     /// <summary>The running totals since 'on'.</summary>
-    public string Status() => "[awh-compare] since on: " + total.Format(armed) + " " + SmokeLabel() + (selftestPending ? " selftest=pending" : "");
+    public string Status() => "[awh-compare] since on: " + total.Format(armed) + " " + SmokeLabel() + " " + TeammatesLabel() + (selftestPending ? " selftest=pending" : "");
+
+    // teammates=0|1: whether the reference filters teammates on its current frame (FilterTeammates or mp_teammates_are_enemies).
+    private string TeammatesLabel() => "teammates=" + (reference.FilterSameTeam ? "1" : "0");
 
     // smoke=<fork>/<upstream>: SmokeManager.available on each side right now (1 on, 0 off, ? unreadable). With 0/0 the
     // smoke path (IsSmokeHidden, SmokeManager) is not exercised at all, so a clean run says nothing about smoke.
@@ -338,6 +363,8 @@ internal sealed class CompareHarness : IHiddenSink
         pass.Recipients = recipients;
         pass.PairsNew = real.HiddenPairs - realHiddenBase;
         pass.PairsOld = reference.HiddenPairs - refHiddenBase;
+        pass.Reverse = reference.ReverseDirections - refReverseBase;
+        pass.SameTeam = reference.SameTeamHidden - refSameTeamBase;
 
         if (!armed)
         {
@@ -572,7 +599,7 @@ internal sealed class CompareHarness : IHiddenSink
 
     private struct Counts
     {
-        public long Passes, Skipped, Recipients, PairsNew, PairsOld, Both, OnlyNew, OnlyOld, StatusDiff, RefErrors, SmokePasses, SmokeDiff, PairDiff, TraceDiff;
+        public long Passes, Skipped, Recipients, PairsNew, PairsOld, Both, OnlyNew, OnlyOld, StatusDiff, RefErrors, SmokePasses, SmokeDiff, PairDiff, TraceDiff, Reverse, SameTeam;
 
         public void Add(in Counts pass)
         {
@@ -588,9 +615,11 @@ internal sealed class CompareHarness : IHiddenSink
             SmokeDiff += pass.SmokeDiff;
             PairDiff += pass.PairDiff;
             TraceDiff += pass.TraceDiff;
+            Reverse += pass.Reverse;
+            SameTeam += pass.SameTeam;
         }
 
         public readonly string Format(bool armed) => string.Create(CultureInfo.InvariantCulture,
-            $"passes={Passes} recipients={Recipients} pairs_hidden={PairsNew}/{PairsOld} entities_both={Both} only_new={OnlyNew} only_old={OnlyOld} status_diff={StatusDiff} pair_diff={PairDiff} trace_diff={TraceDiff} smoke_diff={SmokeDiff} ref_errors={RefErrors} smoke_passes={SmokePasses} vacuous={(Passes > 0 && Both == 0 ? 1 : 0)} armed={(armed ? 1 : 0)} unarmed_passes={Skipped}");
+            $"passes={Passes} recipients={Recipients} pairs_hidden={PairsNew}/{PairsOld} entities_both={Both} only_new={OnlyNew} only_old={OnlyOld} status_diff={StatusDiff} pair_diff={PairDiff} trace_diff={TraceDiff} smoke_diff={SmokeDiff} ref_errors={RefErrors} smoke_passes={SmokePasses} reverse={Reverse} same_team_hidden={SameTeam} vacuous={(Passes > 0 && Both == 0 ? 1 : 0)} armed={(armed ? 1 : 0)} unarmed_passes={Skipped}");
     }
 }
