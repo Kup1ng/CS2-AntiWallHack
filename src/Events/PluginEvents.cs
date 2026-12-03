@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using SwiftlyS2.Shared.Events;
 using SwiftlyS2.Shared.GameEventDefinitions;
 using SwiftlyS2.Shared.Misc;
@@ -8,6 +9,9 @@ namespace AntiWallHack;
 public sealed partial class Plugin
 {
     private readonly List<Guid> eventHooks = [];
+
+    // The newer 1.0.5 build's last Debug identity line, so each distinct line is logged once.
+    private string lastIdentityDiagnostic = "";
 
     private void RegisterEvents()
     {
@@ -100,7 +104,8 @@ public sealed partial class Plugin
         ConfigureTransmitConvar();
 
         // Release 1.0.5: keep the map OnServerSpawn or OnTick already resolved (same last path segment, physics ready).
-        if (!physicsReady || mapName.Split('/')[^1] != e.MapName.Split('/')[^1])
+        // The newer 1.0.5 build also re-resolves a workshop path whose identity differs from the current one.
+        if (!physicsReady || (e.MapName.StartsWith("workshop/", StringComparison.Ordinal) && MapIdentity.Resolve(e.MapName) != mapName) || mapName.Split('/')[^1] != e.MapName.Split('/')[^1])
         {
             SetEngineMap(e.MapName);
         }
@@ -125,7 +130,16 @@ public sealed partial class Plugin
 
     private void SetMap(string name, string addon)
     {
-        string identity = MapIdentity.Resolve(name, addon == "0" ? "" : addon);
+        // The newer 1.0.5 build: while a VIS map is loaded, a name resolves against the current identity (ResolveRuntime),
+        // and one that resolves to nothing only resets the filter and keeps the loaded map.
+        string identity = maps?.Current != null ? MapIdentity.ResolveRuntime(mapName, name, addon) : MapIdentity.Resolve(name, addon == "0" ? "" : addon);
+
+        if (identity.Length == 0 && maps?.Current != null)
+        {
+            ResetFilter();
+            return;
+        }
+
         mapUnloading = false;
         mapLoaded = identity.Length != 0;
 
@@ -148,6 +162,46 @@ public sealed partial class Plugin
     private void SetEngineMap(string name)
     {
         SetMap(MapIdentity.ResolveEngineMap(Core.GameFilesDirectory, name, Core.Engine.WorkshopId), "");
+    }
+
+    // The newer 1.0.5 build's CheckRuntimeMap, run at the top of every pass (OnTransmit, and DriveFromTick for bot tests):
+    // the engine's current map name and workshop id must resolve to the loaded identity, or the pass is skipped. Nothing
+    // resolved resets the filter; a different identity switches the map (SetMap). The Debug line names maps only.
+    private bool CheckRuntimeMap()
+    {
+        if (mapUnloading)
+        {
+            return false;
+        }
+
+        string map = Core.Engine.GlobalVars.MapName.ToString();
+        string workshopId = Core.Engine.WorkshopId;
+        string resolved = maps?.Current != null ? MapIdentity.ResolveRuntime(mapName, map, map.StartsWith("workshop/", StringComparison.Ordinal) ? "" : workshopId) : MapIdentity.ResolveEngineMap(Core.GameFilesDirectory, map, workshopId);
+
+        if (config.Debug)
+        {
+            string line = $"VIS identity current={mapName} map={map} addon={workshopId} resolved={resolved}";
+
+            if (line != lastIdentityDiagnostic)
+            {
+                Core.Logger.LogInformation("{Message}", line);
+                lastIdentityDiagnostic = line;
+            }
+        }
+
+        if (resolved.Length == 0)
+        {
+            ResetFilter();
+            return false;
+        }
+
+        if (resolved != mapName)
+        {
+            SetMap(resolved, "");
+            return false;
+        }
+
+        return true;
     }
 
     private void OnWorldUpdate()

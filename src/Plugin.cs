@@ -5,7 +5,7 @@ using Microsoft.Extensions.Logging;
 
 namespace AntiWallHack;
 
-[PluginMetadata(Id = "AntiWallHack", Name = "AntiWallHack", Version = "1.0.5-ace.1", Author = "M1K@c", Description = "Server-side visibility and smoke filtering for enemies.")]
+[PluginMetadata(Id = "AntiWallHack", Name = "AntiWallHack", Version = "1.0.5-ace.2", Author = "M1K@c", Description = "Server-side visibility and smoke filtering for enemies.")]
 public sealed partial class Plugin : BasePlugin
 {
     private Config config = new();
@@ -73,10 +73,14 @@ public sealed partial class Plugin : BasePlugin
     {
         TestSwitches.TransmitSeen = true;
 
-        if (faulted || !config.Enabled || visibility == null || maps?.Current is not { } map || infos == 0 || count is < 1 or > 64)
+        if (faulted || !config.Enabled || visibility == null || infos == 0 || count is < 1 or > 64)
             return;
 
         long gate = Perf.Start();
+
+        // The newer 1.0.5 build checks the engine's map identity before it reads the VIS map (see CheckRuntimeMap).
+        if (!CheckRuntimeMap() || maps?.Current is not { } map)
+            return;
 
         if (!Config.CanFilterWithConvar(dontTransmit?.ValueAsString))
         {
@@ -149,12 +153,16 @@ public sealed partial class Plugin : BasePlugin
     // call with 0 recipients, on a tick when CS2 sent no snapshot (no human, no CSTV). It withholds nothing.
     private void DriveFromTick()
     {
-        if (faulted || !config.Enabled || visibility == null || maps?.Current is not { } map)
+        if (faulted || !config.Enabled || visibility == null)
             return;
 
         Perf.BeginTransmit();
         try
         {
+            // The same map check as OnTransmit (inside the timed, guarded part, as there), so bot tests see the same map state.
+            if (!CheckRuntimeMap() || maps?.Current is not { } map)
+                return;
+
             var rules = Core.EntitySystem.GetGameRules();
             if (rules == null || rules.WarmupPeriod || rules.FreezePeriod || roundEnded)
             {
