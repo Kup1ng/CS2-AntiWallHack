@@ -129,8 +129,20 @@ internal sealed class LineOfSight
             return;
         }
 
+        // The newer 1.0.5 build: a human viewer's lead is compensated for its connection's latency, read once per viewer per
+        // pass here (PredictionReady). ServerSideClient re-points one shared wrapper at this slot's client, so it is used in
+        // the same expression that fetches it, before anything else can re-point it (as ClientReady does). Bots get none.
+        float seconds = settings.CornerPredictionSeconds;
+        float distance = settings.CornerMaxDistance;
+
+        if (!viewer.Player.IsFakeClient && seconds > 0 && distance > 0)
+        {
+            (seconds, distance) = CornerPrediction.Compensate(seconds, distance, viewer.Player.ServerSideClient.NetChannel.EngineLatency);
+        }
+
+        viewer.PredictionSeconds = seconds;
         var velocity = viewer.Velocity;
-        var requested = CornerPrediction.Lead(new(velocity.X, velocity.Y, velocity.Z), viewer.Angles.Yaw, viewer.Buttons, settings.CornerPredictionSeconds, settings.CornerMaxDistance);
+        var requested = CornerPrediction.Lead(new(velocity.X, velocity.Y, velocity.Z), viewer.Angles.Yaw, viewer.Buttons, seconds, distance);
         float length = requested.Length();
 
         if (length <= 0.01f || Traces >= MaxTracesPerTick)
@@ -187,6 +199,9 @@ internal sealed class LineOfSight
         ignoredOwners.Add(target.Pawn);
         Perf.Stop(PerfSection.Ignore, ignoring);
         Perf.Count(PerfCounter.IgnoreLength, ignored.Count);
+        // The newer 1.0.5 build rebuilds a HashSet of the ignore list's addresses after the smoke check and asks it per hit
+        // (IgnoredEntityAddresses). Nothing between here and a hit changes the list or its wrappers' addresses, so "the set
+        // holds the address" equals "the list holds the address", which HoldsAddress and the world verdict answer.
         worldIgnored = world != null && (HoldsWorld(viewer, world) || HoldsWorld(target, world));
 
         int viewerSlot = viewer.Slot;
@@ -313,7 +328,7 @@ internal sealed class LineOfSight
             var start = viewer.Eye + (predicted ? eyeLead : new Vector());
             var end = smokePoints[targetSlot][index % 12];
 
-            if (!smoke.IsBlocked(new(start.X, start.Y, start.Z), new(end.X, end.Y, end.Z), predicted ? settings.CornerPredictionSeconds : 0))
+            if (!smoke.IsBlocked(new(start.X, start.Y, start.Z), new(end.X, end.Y, end.Z), predicted ? viewer.PredictionSeconds : 0))
             {
                 return false;
             }
@@ -333,7 +348,8 @@ internal sealed class LineOfSight
     private static void FillSamples(PlayerSnapshot target, Vector forward, float padding, Vector[] points)
     {
         Vector lo = target.Mins - new Vector(padding, padding, 0);
-        Vector hi = target.Maxs + new Vector(padding, padding, padding);
+        // The newer 1.0.5 build pads at most 8 units above the head (both sample sets).
+        Vector hi = target.Maxs + new Vector(padding, padding, Math.Min(padding, 8f));
         points[0] = target.Eye;
         points[1] = target.Origin + (lo + hi) * 0.5f;
 

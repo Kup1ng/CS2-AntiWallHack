@@ -4,6 +4,20 @@ namespace AntiWallHack;
 
 internal static class CornerPrediction
 {
+    // The newer 1.0.5 build (2026-12-03): a human viewer's lead grows with the round trip of its connection
+    // (NetChannel.EngineLatency, seconds). Up to 0.2 s of latency adds up to 0.1 s of lead time (capped at 0.2 s) and up to
+    // 16 units of distance (scaled down below 32 units, capped at max(distance, 48)). Same float operations, same order.
+    public static (float Seconds, float Distance) Compensate(float seconds, float distance, float roundTripSeconds)
+    {
+        if (seconds <= 0 || distance <= 0 || !float.IsFinite(roundTripSeconds))
+        {
+            return (seconds, distance);
+        }
+
+        float scale = Math.Clamp(roundTripSeconds / 0.2f, 0f, 1f);
+        return (Math.Min(0.2f, seconds + 0.1f * scale), Math.Min(distance + 16f * scale * Math.Min(1f, distance / 32f), Math.Max(distance, 48f)));
+    }
+
     public static Vector3 Lead(Vector3 velocity, float yaw, ulong buttons, float seconds, float maximum)
     {
         if (!Finite(velocity) || !float.IsFinite(yaw) || !float.IsFinite(seconds) || !float.IsFinite(maximum) || seconds <= 0 || maximum <= 0)

@@ -1,8 +1,11 @@
-// Reference copy for the awh_compare harness (a fork test tool): ZusDev's release 1.0.5 LineOfSight, whose source is
-// not published. This is upstream commit 94270dd's src/Managers/LineOfSight.cs (the 1.0.4 release DLL decompiles to the
-// same code) with 1.0.5's one change, Reset emptying the trace's ignore lists, checked against the 1.0.5 release DLL
-// decompiled with ilspycmd. Other edits: this header and the namespace line (AntiWallHack.Reference: PlayerVisibility,
-// LineOfSight and PlayerSnapshot resolve to these copies, every other type to the shared original).
+// Reference copy for the awh_compare harness (a fork test tool): ZusDev's LineOfSight of the author's newer 1.0.5 build
+// (2026-12-03, given to the owner; no source is published for either 1.0.5 build). This is upstream commit 94270dd's
+// src/Managers/LineOfSight.cs (the 1.0.4 release DLL decompiles to the same code) with the 1.0.5 release's one change,
+// Reset emptying the trace's ignore lists, and the newer build's changes (latency compensation of a human viewer's lead,
+// PredictionSeconds for predicted smoke samples, at most 8 units of padding above the head, the ignore list's addresses
+// in a HashSet), checked against both DLLs decompiled with ilspycmd. Other edits: this header and the namespace line
+// (AntiWallHack.Reference: PlayerVisibility, LineOfSight, PlayerSnapshot and IgnoredEntityAddresses resolve to these
+// copies, every other type to the shared original).
 
 using SwiftlyS2.Shared;
 using SwiftlyS2.Shared.Natives;
@@ -18,6 +21,7 @@ internal sealed class LineOfSight
     private readonly ISwiftlyCore core;
     private readonly Config settings;
     private readonly SmokeManager smoke;
+    private readonly IgnoredEntityAddresses ignoredAddresses = new();
     private readonly Vector[][] samplePoints = Enumerable.Range(0, 64).Select(_ => new Vector[12]).ToArray();
     private readonly Vector[][] smokePoints = Enumerable.Range(0, 64).Select(_ => new Vector[12]).ToArray();
     private readonly bool[] samplesReady = new bool[64];
@@ -57,6 +61,7 @@ internal sealed class LineOfSight
 
     public void BeginTick()
     {
+        ignoredAddresses.Clear();
         Array.Clear(samplesReady);
         smoke.BeginTick();
         Traces = 0;
@@ -78,8 +83,17 @@ internal sealed class LineOfSight
             return;
         }
 
+        float seconds = settings.CornerPredictionSeconds;
+        float distance = settings.CornerMaxDistance;
+
+        if (!viewer.Player.IsFakeClient && seconds > 0 && distance > 0)
+        {
+            (seconds, distance) = CornerPrediction.Compensate(seconds, distance, viewer.Player.ServerSideClient.NetChannel.EngineLatency);
+        }
+
+        viewer.PredictionSeconds = seconds;
         var velocity = viewer.Velocity;
-        var requested = CornerPrediction.Lead(new(velocity.X, velocity.Y, velocity.Z), viewer.Angles.Yaw, viewer.Buttons, settings.CornerPredictionSeconds, settings.CornerMaxDistance);
+        var requested = CornerPrediction.Lead(new(velocity.X, velocity.Y, velocity.Z), viewer.Angles.Yaw, viewer.Buttons, seconds, distance);
         float length = requested.Length();
 
         if (length <= 0.01f || Traces >= MaxTracesPerTick)
@@ -89,6 +103,7 @@ internal sealed class LineOfSight
 
         trace.EntitiesToIgnore.Clear();
         trace.EntitiesToIgnore.AddRange(viewer.Entities);
+        ignoredAddresses.Clear();
         trace.OwnersToIgnore.Clear();
         trace.OwnersToIgnore.Add(viewer.Pawn);
         var wanted = new Vector(requested.X, requested.Y, requested.Z);
@@ -120,6 +135,7 @@ internal sealed class LineOfSight
         }
 
         trace.EntitiesToIgnore.Clear();
+        ignoredAddresses.Clear();
 
         trace.EntitiesToIgnore.AddRange(viewer.Entities);
         trace.EntitiesToIgnore.AddRange(target.Entities);
@@ -153,6 +169,8 @@ internal sealed class LineOfSight
         {
             return DirectVisibility.Hidden;
         }
+
+        ignoredAddresses.Rebuild(trace.EntitiesToIgnore);
 
         for (int order = 0; order < sampleCount; order++)
         {
@@ -190,7 +208,7 @@ internal sealed class LineOfSight
                 return DirectVisibility.Visible;
             }
 
-            if (hit.Entity is { } entity && (!IsOccluder(entity) || trace.EntitiesToIgnore.Any(ignored => ignored.Address == entity.Address)))
+            if (hit.Entity is { } entity && (!IsOccluder(entity) || ignoredAddresses.Contains(entity.Address)))
             {
                 return DirectVisibility.Unknown;
             }
@@ -208,7 +226,7 @@ internal sealed class LineOfSight
             var start = viewer.Eye + (predicted ? eyeLead : new Vector());
             var end = smokePoints[targetSlot][index % 12];
 
-            if (!smoke.IsBlocked(new(start.X, start.Y, start.Z), new(end.X, end.Y, end.Z), predicted ? settings.CornerPredictionSeconds : 0))
+            if (!smoke.IsBlocked(new(start.X, start.Y, start.Z), new(end.X, end.Y, end.Z), predicted ? viewer.PredictionSeconds : 0))
             {
                 return false;
             }
@@ -228,7 +246,7 @@ internal sealed class LineOfSight
     private static void FillSamples(PlayerSnapshot target, Vector forward, float padding, Vector[] points)
     {
         Vector lo = target.Mins - new Vector(padding, padding, 0);
-        Vector hi = target.Maxs + new Vector(padding, padding, padding);
+        Vector hi = target.Maxs + new Vector(padding, padding, Math.Min(padding, 8f));
         points[0] = target.Eye;
         points[1] = target.Origin + (lo + hi) * 0.5f;
 

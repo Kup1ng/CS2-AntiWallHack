@@ -31,6 +31,8 @@ internal sealed class PlayerSnapshot
     public int Cell { get; set; } = -1;
     public int PeekCell { get; set; } = -1;
     public bool PredictionReady { get; set; }
+    // The newer 1.0.5 build: the lead time PrepareViewer used (latency-compensated for humans), for predicted smoke samples.
+    public float PredictionSeconds { get; set; }
     public Vector EyeLead { get; set; }
     public List<CEntityInstance> Entities { get; } = [];
     // False after Reset as in 1.0.5; BeginFrame always assigns it after Build, so no reader sees Build's value.
@@ -70,6 +72,7 @@ internal sealed class PlayerSnapshot
         Cell = -1;
         PeekCell = -1;
         PredictionReady = false;
+        PredictionSeconds = 0;
         EyeLead = default;
         Entities.Clear();
         Complete = false;
@@ -101,6 +104,7 @@ internal sealed class PlayerSnapshot
         Cell = -1;
         PeekCell = -1;
         PredictionReady = false;
+        PredictionSeconds = 0;
         EyeLead = default;
         Complete = false;
         Entities.Clear();

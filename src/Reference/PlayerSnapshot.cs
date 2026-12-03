@@ -1,6 +1,7 @@
-// Reference copy for the awh_compare harness (a fork test tool): ZusDev's release 1.0.5 PlayerSnapshot, whose source is
-// not published, ported from the 1.0.5 release DLL decompiled with ilspycmd (settable properties for pooling, Complete
-// false by default, Reset). Edits: this header and the namespace line (AntiWallHack.Reference: PlayerVisibility,
+// Reference copy for the awh_compare harness (a fork test tool): ZusDev's 1.0.5 PlayerSnapshot, whose source is not
+// published, ported from the 1.0.5 release DLL decompiled with ilspycmd (settable properties for pooling, Complete
+// false by default, Reset), with the newer 1.0.5 build's PredictionSeconds (2026-12-03, its DLL decompiled the same
+// way). Edits: this header and the namespace line (AntiWallHack.Reference: PlayerVisibility,
 // LineOfSight and PlayerSnapshot resolve to these copies, every other type to the shared original).
 
 using SwiftlyS2.Shared.Natives;
@@ -24,6 +25,8 @@ internal sealed class PlayerSnapshot
     public int Cell { get; set; } = -1;
     public int PeekCell { get; set; } = -1;
     public bool PredictionReady { get; set; }
+    // The newer 1.0.5 build: the lead time PrepareViewer used (latency-compensated for humans), for predicted smoke samples.
+    public float PredictionSeconds { get; set; }
     public Vector EyeLead { get; set; }
     public List<CEntityInstance> Entities { get; } = [];
     public bool Complete { get; set; }
@@ -43,6 +46,7 @@ internal sealed class PlayerSnapshot
         Cell = -1;
         PeekCell = -1;
         PredictionReady = false;
+        PredictionSeconds = 0;
         EyeLead = default;
         Complete = false;
         Entities.Clear();
