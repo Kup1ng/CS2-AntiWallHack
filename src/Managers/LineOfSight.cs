@@ -21,6 +21,10 @@ internal sealed class LineOfSight
     public void Reset()
     {
         world = null;
+        // Release 1.0.5: a reset also empties the trace's ignore lists (every use refills them first, so this only
+        // drops the references they held).
+        ignored.Clear();
+        ignoredOwners.Clear();
         Array.Clear(preferredSamples);
         BeginTick();
     }

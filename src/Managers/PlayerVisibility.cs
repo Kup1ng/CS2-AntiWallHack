@@ -12,9 +12,9 @@ internal sealed class PlayerVisibility
     private readonly PlayerSnapshot?[] players = new PlayerSnapshot?[64];
     // One reusable snapshot per slot; players[slot] points at pool[slot] only for slots built in the current frame.
     private readonly PlayerSnapshot?[] pool = new PlayerSnapshot?[64];
-    // Scratch collections reused by BeginFrame: the scene walk's visited nodes (one player at a time) and the pawn
-    // index to snapshot map of CollectOwnedEquipment; each is cleared before use.
-    private readonly HashSet<nint> seen = new();
+    // Scratch collections reused by BeginFrame: the scene walk's visited nodes (one player at a time, release 1.0.5's
+    // AttachmentTraversal) and the pawn index to snapshot map of CollectOwnedEquipment; each is cleared before use.
+    private readonly AttachmentTraversal traversal = new();
     private readonly Dictionary<uint, PlayerSnapshot> owners = new();
     // TryGetHidden's output: unique entity indices (below EntityLimit, so it never overflows), deduplicated with a
     // per-call stamp; and Bundle's scratch list of the addresses already tested.
@@ -30,6 +30,10 @@ internal sealed class PlayerVisibility
     private readonly LineOfSight sight;
 
     private int frameTick = -1;
+
+    // Release 1.0.5: whether teammates are filtered too (FilterTeammates or mp_teammates_are_enemies), taken at each new
+    // tick in BeginFrame; a change resets the filter.
+    private bool filterSameTeam;
 
     // One pass per BeginFrame call, that is per OnTransmit or DriveFromTick invocation (also a second invocation in the
     // same tick, which reuses the frame). Within a pass only this plugin's managed code, read-only trace queries and
@@ -49,11 +53,54 @@ internal sealed class PlayerVisibility
         sight = new LineOfSight(core, settings);
     }
 
+    // Release 1.0.5's per-player invalidation (player_spawn, player_death and player_disconnect, which reset the whole
+    // filter in 94270dd and 1.0.4): the slot leaves the frame, its identity and every pair it is part of start over with
+    // the grace window, and every viewer must be evaluated again before its next TryGetHidden. 1.0.5 also clears every
+    // GetHidden list; the fork has none (TryGetHidden builds its output in each call), so there is nothing to clear.
+    //
+    // The fork's other state against 1.0.5, for an invalidation at any point:
+    // - players[slot] = null and evaluated cleared, as in 1.0.5. Until the next tick builds a frame (a second BeginFrame
+    //   in the same tick returns early in both) the slot is neither viewer nor target, and every viewer's next
+    //   EvaluateViewer runs its whole loop again (NeedsQuery answers the pairs already answered this tick from their
+    //   values, as in 1.0.5).
+    // - The pass-scoped memos (Live, Bundle, the world test of LineOfSight) cache pure reads that 1.0.5 repeats on each
+    //   use. They hold within one pass because no game code runs inside a pass; an event is game code, so the pass ends
+    //   here: incrementing pass makes every memo recompute at its next use, as if a new pass had begun.
+    // - TryGetHidden's stamps and outIndices are per call; the TestSwitches and Perf state is test only.
+    // - The pool snapshot is reset as 1.0.5 resets snapshots[slot]: it is no longer reachable through players, and the
+    //   owners map is cleared and refilled from players before it is read again.
+    public void InvalidatePlayer(int slot, int tick)
+    {
+        if (slot is < 0 or >= 64)
+            return;
+
+        players[slot] = null;
+        pool[slot]?.Reset();
+        identities[slot] = default;
+        pairs.Invalidate(slot, tick, settings.VisibleGraceTicks);
+        Array.Clear(evaluated);
+
+        pass++;
+        sight.Pass = pass;
+    }
+
+    // 1.0.5's ClearSnapshots on a full reset: every pooled snapshot reset, the owners map and the traversal cleared.
+    // (1.0.5 also runs it at every new frame; there the fork's BeginFrame relies on Build instead, see PlayerSnapshot.)
+    private void ClearPool()
+    {
+        Array.Clear(players);
+        owners.Clear();
+        traversal.Reset();
+
+        foreach (var snapshot in pool)
+            snapshot?.Reset();
+    }
+
     public void Reset()
     {
         frameTick = -1;
 
-        Array.Clear(players);
+        ClearPool();
         Array.Clear(identities);
         pairs.Reset();
         Array.Clear(evaluated);
@@ -72,6 +119,16 @@ internal sealed class PlayerVisibility
 
         if (frameTick == tick)
             return;
+
+        // Release 1.0.5, in its place: after the same-tick return, before the tick < frameTick reset. The convar is
+        // looked up by name once per new tick, as 1.0.5 does (no cached handle).
+        bool sameTeam = VisibilityRules.IncludeTeammates(settings.FilterTeammates, core.ConVar.FindAsString("mp_teammates_are_enemies")?.ValueAsString);
+
+        if (sameTeam != filterSameTeam)
+        {
+            Reset();
+            filterSameTeam = sameTeam;
+        }
 
         if (tick < frameTick)
             Reset();
@@ -159,10 +216,11 @@ internal sealed class PlayerVisibility
             frame.Entities.Add(pawn);
 
             long children = Perf.Start();
-            seen.Clear();
+            traversal.Reset();
 
-            // scene is the same wrapper upstream re-read here (the body component's cached SceneNode wrapper, same node).
-            frame.Complete = CollectChildren(scene.Child, frame.Entities, seen, 0);
+            // scene is the same wrapper upstream re-read here (the body component's cached SceneNode wrapper, same node),
+            // so upstream's "scene != null &&" is true.
+            frame.Complete = CollectChildren(scene.Child, frame.Entities, traversal, 0);
             Perf.Stop(PerfSection.Scene, children);
 
             long owned = Perf.Start();
@@ -257,11 +315,11 @@ internal sealed class PlayerVisibility
         return false;
     }
 
-    private static bool CollectChildren(CGameSceneNode? node, List<CEntityInstance> entities, HashSet<nint> seen, int depth)
+    private static bool CollectChildren(CGameSceneNode? node, List<CEntityInstance> entities, AttachmentTraversal seen, int depth)
     {
         while (node != null)
         {
-            if (depth > 16 || seen.Count >= 128 || !seen.Add(node.Address))
+            if (depth > 16 || !seen.Insert(node.Address))
                 return false;
 
             if (node.Owner is not { IsValid: true } entity)
@@ -318,7 +376,7 @@ internal sealed class PlayerVisibility
         if (!warnedInput)
         {
             warnedInput = true;
-            core.Logger.LogWarning("[AntiWallHack] Movement buttons unavailable; corner prediction uses velocity only.");
+            core.Logger.LogWarning("[AntiWallHack] Movement buttons unavailable, corner prediction uses velocity only.");
         }
 
         return 0;
@@ -377,32 +435,58 @@ internal sealed class PlayerVisibility
         }
 
         evaluated[slot] = true;
-        int queried = 0, held = 0, hiddenResults = 0;
+        var counts = new DirectionCounts();
 
         for (int offset = 0; offset < 64; offset++)
         {
             int other = (offset + (tick & 63) + slot) & 63;
             var target = players[other];
 
-            if (target == null || other == slot || target.Team == viewer!.Team)
+            if (target == null || !VisibilityRules.FilterTarget(slot, other, viewer!.Team, target.Team, filterSameTeam))
             {
                 continue;
             }
 
-            if (pairs.NeedsQuery(slot, other, tick))
+            EvaluateDirection(slot, other, tick, map, ref counts);
+
+            // Release 1.0.5 (and 1.0.4): a live bot target is also checked as the viewer of this recipient. A Visible
+            // answer there extends deadlines[slot, other] too (CompleteQuery's reverse deadline), so a human who comes
+            // into a bot's sight keeps receiving that bot for the grace window even if the human's own rays are blocked.
+            // Live(target) is the pass memo (see pass), equal to 1.0.5's fresh Live(target.Player, target.Pawn).
+            if (target.Player.IsFakeClient && Live(target))
             {
-                queried++;
-                var value = target.Complete && Live(target) ? CheckTimed(viewer, target, map) : DirectVisibility.Unknown;
-                hiddenResults += value == DirectVisibility.Hidden ? 1 : 0;
-                pairs.CompleteQuery(slot, other, tick, settings.VisibleGraceTicks, value);
-            }
-            else
-            {
-                held++;
+                counts.Reverse++;
+                EvaluateDirection(other, slot, tick, map, ref counts);
             }
         }
 
-        Perf.CountViewer(queried, held, hiddenResults);
+        Perf.CountViewer(counts.Queried, counts.Held, counts.Hidden, counts.Reverse);
+    }
+
+    // Per-viewer perf counts over both directions: queries, pairs NeedsQuery answered without one, Hidden answers, and
+    // reverse (bot) directions entered.
+    private struct DirectionCounts
+    {
+        public int Queried, Held, Hidden, Reverse;
+    }
+
+    // Release 1.0.5's EvaluateDirection. The check needs a complete target and both players live (1.0.5 dropped 1.0.4's
+    // viewer.Complete); else Unknown, which keeps the pair visible. Live is the pass memo (see pass): for the forward
+    // direction Live(viewer) was already computed by Eligible, for the reverse one by the IsFakeClient test above.
+    private void EvaluateDirection(int viewerSlot, int targetSlot, int tick, VisibilityMap map, ref DirectionCounts counts)
+    {
+        if (!pairs.NeedsQuery(viewerSlot, targetSlot, tick))
+        {
+            counts.Held++;
+            return;
+        }
+
+        counts.Queried++;
+        var viewer = players[viewerSlot]!;
+        var target = players[targetSlot]!;
+        var value = target.Complete && Live(viewer) && Live(target) ? CheckTimed(viewer, target, map) : DirectVisibility.Unknown;
+        counts.Hidden += value == DirectVisibility.Hidden ? 1 : 0;
+        pairs.CompleteQuery(viewerSlot, targetSlot, tick, settings.VisibleGraceTicks, value);
     }
 
     private DirectVisibility CheckTimed(PlayerSnapshot viewer, PlayerSnapshot target, VisibilityMap map)
@@ -497,7 +581,7 @@ internal sealed class PlayerVisibility
         {
             var target = players[other];
 
-            if (target == null || target.Team == viewer!.Team || !pairs.Hidden(slot, other, tick) || !Bundle(target))
+            if (target == null || !VisibilityRules.FilterTarget(slot, other, viewer!.Team, target.Team, filterSameTeam) || !pairs.Hidden(slot, other, tick) || !Bundle(target))
             {
                 continue;
             }

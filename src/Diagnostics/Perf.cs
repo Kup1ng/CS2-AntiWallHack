@@ -44,8 +44,8 @@ internal enum PerfCounter
     Players,      // snapshots built
     Walked,       // econ entities walked by CollectOwnedEquipment (all CBaseEntity before perf7)
     Viewers,      // eligible viewers evaluated
-    Queried,      // pairs that needed a query
-    Held,         // pairs held by the grace window
+    Queried,      // directions that needed a query (both directions)
+    Held,         // directions NeedsQuery answered without a query (grace window or already answered this tick)
     VisBlocked,   // checks answered Hidden by the VIS table
     CheckHidden,  // checks answered Hidden (any reason)
     FilterCalls,  // ShouldHitEntity callbacks from TraceShapeLine
@@ -59,6 +59,7 @@ internal enum PerfCounter
     SmokeLines,   // SmokeManager.IsBlocked calls (sight lines tested against smoke)
     SmokeWalks,   // Contribution calls (a line that crosses a smoke's 640-unit box)
     SmokeVolumes, // smoke volumes read by Capture
+    Reverse,      // reverse directions entered (a live bot target checked as the viewer of the recipient, 1.0.5)
     Count
 }
 
@@ -75,7 +76,7 @@ internal static class Perf
     public static long StartFine() => Enabled && Fine ? Stopwatch.GetTimestamp() : 0;
 
     private static readonly string[] SectionNames = ["cs2", "transmit", "gate", "begin", "snapshot", "scene", "weapons", "equipment", "evaluate", "check", "trace", "smoke", "prepare", "ignore", "hitent", "occluder", "ignscan", "ignloop", "addr", "smkcap", "smkwalk", "smkline", "hidden", "withhold", "ontick", "world"];
-    private static readonly string[] CounterNames = ["recipients", "frame_ticks", "players", "walked", "viewers", "queried", "held", "vis_blocked", "check_hidden", "filter_calls", "hidden_pairs", "withheld", "alloc_b", "ign_len", "hit_tests", "world_hits", "live_evals", "smk_lines", "smk_walks", "smk_vols"];
+    private static readonly string[] CounterNames = ["recipients", "frame_ticks", "players", "walked", "viewers", "queried", "held", "vis_blocked", "check_hidden", "filter_calls", "hidden_pairs", "withheld", "alloc_b", "ign_len", "hit_tests", "world_hits", "live_evals", "smk_lines", "smk_walks", "smk_vols", "reverse"];
     private static readonly PerfSection[] CalledSections = [PerfSection.Transmit, PerfSection.Check, PerfSection.Trace];
     private const long ReportSeconds = 5;
 
@@ -124,7 +125,9 @@ internal static class Perf
             tickCounts[(int)counter] += amount;
     }
 
-    public static void CountViewer(int queried, int held, int hidden)
+    // queried, held and hidden cover both directions (the viewer's own and the reverse bot ones); reverse counts the
+    // reverse directions entered, whether they queried or were held.
+    public static void CountViewer(int queried, int held, int hidden, int reverse)
     {
         if (!Enabled)
             return;
@@ -133,6 +136,7 @@ internal static class Perf
         tickCounts[(int)PerfCounter.Queried] += queried;
         tickCounts[(int)PerfCounter.Held] += held;
         tickCounts[(int)PerfCounter.CheckHidden] += hidden;
+        tickCounts[(int)PerfCounter.Reverse] += reverse;
     }
 
     public static void BeginTransmit()

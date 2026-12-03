@@ -9,6 +9,9 @@ namespace AntiWallHack;
 // snapshot only for slots built in the current frame and is cleared at every new frame. The pool and the owners scratch
 // map also keep references across frames, but nothing reads a snapshot through them before BeginFrame has rebuilt it
 // (pool) or cleared and refilled the map from players (owners), so no stale snapshot is ever read.
+// Release 1.0.5 pools its snapshots the same way and calls Reset on all 64 at every new frame, on a full reset and on
+// the invalidated slot; the fork calls Reset only for the last two (see PlayerVisibility.ClearPool): at a new frame a
+// snapshot is either rebuilt by Build before anything reads it or left unreachable, so the extra resets change nothing.
 internal sealed class PlayerSnapshot
 {
     public IPlayer Player { get; private set; } = null!;
@@ -30,7 +33,8 @@ internal sealed class PlayerSnapshot
     public bool PredictionReady { get; set; }
     public Vector EyeLead { get; set; }
     public List<CEntityInstance> Entities { get; } = [];
-    public bool Complete { get; set; } = true;
+    // False after Reset as in 1.0.5; BeginFrame always assigns it after Build, so no reader sees Build's value.
+    public bool Complete { get; set; }
 
     // Live() of this snapshot as last computed by PlayerVisibility, valid only while LivePass is the current pass.
     public long LivePass;
@@ -68,7 +72,38 @@ internal sealed class PlayerSnapshot
         PredictionReady = false;
         EyeLead = default;
         Entities.Clear();
-        Complete = true;
+        Complete = false;
+        LivePass = 0;
+        LiveValue = false;
+        WorldKey = null;
+        WorldPass = 0;
+        WorldHolds = false;
+        BundlePass = 0;
+        BundleOk = false;
+        BundleCount = 0;
+    }
+    // Release 1.0.5's PlayerSnapshot.Reset: drops the references and clears the state (Complete false). The fork's
+    // pass-scoped memos are cleared too; BundleIndices keeps its array for reuse (BundleCount 0 empties it).
+    public void Reset()
+    {
+        Player = null!;
+        Pawn = null!;
+        Origin = default;
+        Eye = default;
+        Mins = default;
+        Maxs = default;
+        Velocity = default;
+        Angles = default;
+        Team = 0;
+        Slot = 0;
+        PawnIndex = 0;
+        Buttons = 0;
+        Cell = -1;
+        PeekCell = -1;
+        PredictionReady = false;
+        EyeLead = default;
+        Complete = false;
+        Entities.Clear();
         LivePass = 0;
         LiveValue = false;
         WorldKey = null;
