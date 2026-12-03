@@ -104,10 +104,10 @@ The included config.jsonc contains:
   "FilterTeammates": false,
   "SmokeOcclusion": true,
   "VisibleGraceTicks": 20,
-  "BoundsPadding": 32,
+  "BoundsPadding": 28,
   "CornerPrediction": true,
-  "CornerPredictionSeconds": 0.1,
-  "CornerMaxDistance": 32
+  "CornerPredictionSeconds": 0.2,
+  "CornerMaxDistance": 48
 }
 ```
 
@@ -115,15 +115,25 @@ The included config.jsonc contains:
 
 Larger `BoundsPadding` and `CornerPrediction` values can make enemies available earlier. A longer `VisibleGraceTicks` period delays hiding them again. These settings trade stricter hiding for smoother appearances and prediction is an estimate not a guarantee.
 
+For players who still see enemies pop in, the author suggests:
+
+```jsonc
+  "BoundsPadding": 48,
+  "CornerPredictionSeconds": 0.2,
+  "CornerMaxDistance": 64
+```
+
+A `BoundsPadding` above 38 turns the VIS map off for every player (`VisibilityMap.TrustHull` refuses the padded hull), so every viewer-enemy pair is traced: more trace work per tick, and no pair is hidden by the VIS map alone.
+
 ## Performance
 
 Open paths can finish after one ray, fully blocked enemies can need all 12 sample rays, plus another 12 for predicted positions when players move.
 
 The plugin reuses visibility decisions within the same tick. If the shared trace budget runs out, it leaves affected enemies available instead of hiding them without a completed check. A smaller budget can reduce trace work but also reduce filtering coverage.
 
-## Fork base: release 1.0.5
+## Fork base: release 1.0.5 and the author's newer 1.0.5 build
 
-This fork follows ZusDev's **release 1.0.5** (`AntiWallHack.zip` of the 1.0.5 GitHub release), not the source on GitHub. The 1.0.5 source is not published, and the GitHub source (commit 94270dd) is not what the 1.0.4 release was built from either. The release DLLs were decompiled with ilspycmd (the plugin is GPL-3.0, so its code may be studied and ported) and compared with a build of 94270dd decompiled the same way. In this README and in the code comments, "upstream" means the 1.0.5 release.
+This fork follows ZusDev's **newer 1.0.5 build** of 2026-12-03 (see below), on top of **release 1.0.5** (`AntiWallHack.zip` of the 1.0.5 GitHub release), not the source on GitHub. The 1.0.5 source is not published, and the GitHub source (commit 94270dd) is not what the 1.0.4 release was built from either. The release DLLs were decompiled with ilspycmd (the plugin is GPL-3.0, so its code may be studied and ported) and compared with a build of 94270dd decompiled the same way. In this README and in the code comments, "upstream" means the 1.0.5 release, and since `1.0.5-ace.2` the newer 1.0.5 build where the comments say so.
 
 What 1.0.4 already had over 94270dd:
 
@@ -142,11 +152,22 @@ What 1.0.5 adds over 1.0.4, all ported:
 - the attachment walk refuses a null node; snapshots are pooled; the VIS loader's worker thread is kept off the game thread's CPU on Linux;
 - reworded log lines and a longer smoke binary list.
 
+What the newer 1.0.5 build adds over the 1.0.5 release, all ported. The author gave this build to the owner on 2026-12-03, still labelled 1.0.5 and not on GitHub yet (`AntiWallHack.zip`, sha256 `8b229c5ec4f45b2c9da354e657299fbfc5a1f948a9fac384d18fde74f21a0e22`); its DLL was decompiled the same way:
+
+- new defaults `BoundsPadding` 28, `CornerPredictionSeconds` 0.2, `CornerMaxDistance` 48 (the default config file is written with CRLF line breaks);
+- a human viewer's corner lead is compensated for its connection's latency (`NetChannel.EngineLatency`, read once per viewer per tick): up to 0.2 s of latency adds up to 0.1 s of lead time (at most 0.2 s) and up to 16 units of distance (at most the larger of the setting and 48). Bots get none. Predicted smoke samples use the compensated lead time;
+- the sample boxes are padded at most 8 units above the head (the sides keep the full padding);
+- the ignore list's addresses are kept in a hash set (the fork keeps its own exact scan, which answers the same question);
+- every pass first checks that the engine's map name and workshop id still resolve to the loaded map identity; a different one switches the map, none resets the filter; a workshop map named without its workshop path keeps its identity; with `Debug` on, each new identity line is logged once;
+- on map load, a workshop path whose identity differs from the current one is resolved again;
+- one more Linux server binary on the smoke list (41630264);
+- the release zip also ships a `de_cbble` VIS file.
+
 The 1.0.5 release notes also mention an `mp_playerid` change. It is not in the 1.0.5 DLL (its only convar reads are `sv_enable_donttransmit` and `mp_teammates_are_enemies`), so the fork does not have it.
 
-What the fork keeps different from 1.0.5:
+What the fork keeps different from the newer 1.0.5 build:
 
-- speed work that withholds exactly what 1.0.5 withholds (each equivalence is explained in the code comments, and `awh_compare` checks it on a live server);
+- speed work that withholds exactly what that build withholds (each equivalence is explained in the code comments, and `awh_compare` checks it on a live server);
 - the smoke layout proof below instead of the binary list (the list only labels the log line);
 - test-only diagnostics: `awh_perf`, `awh_test_bot_viewers`, `awh_compare`, `awh_smoke_probe`.
 
