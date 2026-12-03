@@ -207,7 +207,7 @@ Server console commands (not saved):
 Every 5 s the log gets one line for the last 5 s, followed by the totals since `on`:
 
 ```text
-[awh-compare] passes=.. recipients=.. pairs_hidden=fork/upstream entities_both=.. only_new=.. only_old=.. status_diff=.. pair_diff=.. trace_diff=.. smoke_diff=.. ref_errors=.. smoke_passes=.. reverse=entered/queried/visible same_team_hidden=.. invalidations=.. invalidated_reuse=.. vacuous=0|1 armed=1 unarmed_passes=.. smoke=fork/upstream teammates=fork/upstream | since on: ...
+[awh-compare] passes=.. recipients=.. pairs_hidden=fork/upstream entities_both=.. only_new=.. only_old=.. status_diff=.. pair_diff=.. trace_diff=.. smoke_diff=.. ref_errors=.. smoke_passes=.. reverse=entered/queried/visible same_team_hidden=.. invalidations=.. invalidated_reuse=.. latency=reads/drift vacuous=0|1 armed=1 unarmed_passes=.. smoke=fork/upstream teammates=fork/upstream | since on: ...
 ```
 
 - `only_new` counts entities the fork withholds and upstream does not (the fork hides a visible enemy). `only_old` counts entities upstream withholds and the fork does not (the fork leaks an enemy). `status_diff` counts recipients that one side filtered and the other did not.
@@ -217,8 +217,9 @@ Every 5 s the log gets one line for the last 5 s, followed by the totals since `
 - `smoke=fork/upstream` shows whether smoke filtering is on in each pipeline (1 on, 0 off). `smoke_passes` counts passes in which the fork's smoke check had at least one smoke on the map. With `smoke=0/0` or `smoke_passes=0` the run did not test the smoke path, and the result must say so.
 - `reverse` gives three counts of upstream's reverse (bot as viewer) directions: entered, those that ran a query, and those whose query answered Visible (the answer that extends the pair's reverse deadline and cancels a hide). `same_team_hidden` counts the hidden teammate pairs upstream returned. `teammates=fork/upstream` shows whether each side filters teammates. With `reverse=0/0/0` the run did not exercise the bot path, and with a last count of 0 it did not exercise the reverse deadline; with `same_team_hidden=0` it did not exercise teammate filtering.
 - `invalidations` counts the per-player invalidations (spawn, death, disconnect) while armed, and `invalidated_reuse` the passes that reused a frame after such an invalidation (a second pass in the same tick). With `invalidations=0` the run did not exercise per-player invalidation; with `invalidated_reuse=0` it did not exercise the reused-frame case.
+- `latency=reads/drift` covers the human latency path. Each pipeline reads a human viewer's `NetChannel.EngineLatency` itself; `reads` counts the viewers whose latency both read, and `drift` those whose two reads differ. A drift changes that viewer's lead in one pipeline only, so mismatches on such a pass are not evidence against the fork. Bots never reach this path, so a bot-only run (`awh_test_bot_viewers`) shows `reads=0` and says nothing about it: the human path is compared only when real humans with corner prediction are on the server. `CornerPrediction.Compensate` and `Lead` are shared by both pipelines, so `awh_compare` cannot catch a transcription error in them; they were checked against the decompiled build instead.
 - `vacuous=1` means passes were counted but no entity was withheld by either side, so nothing was really compared.
-- The first 20 mismatches on each map get their own line: `mismatch` (the tick, the recipient's slot and team, the entity's index and designer name, the side that withheld it, the owning player's slot, and both sides' pair verdict for that viewer and owner), `status`, `pair` (the first differing cell of the pass and both sides' verdict), `traces` (both sides' counts) or `smoke_state` (both sides' smoke state).
+- The first 20 mismatches on each map get their own line: `mismatch` (the tick, the recipient's slot and team, the entity's index and designer name, the side that withheld it, the owning player's slot, and both sides' pair verdict for that viewer and owner), `status`, `pair` (the first differing cell of the pass and both sides' verdict), `traces` (both sides' counts), `smoke_state` (both sides' smoke state) or `latency_drift` (the number of drifting viewers, the first one's slot and both reads).
 - Recipients are the CheckTransmit recipients. With `awh_test_bot_viewers 2` they are the bot viewers. Mode 2 only runs on ticks when CS2 sends no snapshot to anyone, so it needs CSTV off (`tv_enable 0`): with CSTV on, the only recipient is the CSTV client, which neither side filters, and nothing is compared. With `awh_test_bot_viewers 1`, both sides evaluate bots as viewers, but only real recipients have their withheld sets compared; the bots' pair verdicts are still compared through `pair_diff`. Mode 1 without a human compares no sets.
 - Do not read `awh_perf` timings while compare is on, because the reference runs inside the timed transmit call.
 
@@ -228,7 +229,8 @@ A run passes only if all of these hold:
 - `only_new`, `only_old`, `status_diff`, `pair_diff`, `trace_diff`, `smoke_diff` and `ref_errors` are all 0;
 - the `selftest` line says `PASS`;
 - the server log has no `Smoke filtering disabled` line (either wording) after plugin load or `awh_compare on`, and no `AntiWallHack filtering stopped` line;
-- the result states whether the smoke path was covered (`smoke=1/1` and `smoke_passes` > 0) or not.
+- the latency `drift` is 0 (with drift, the run is inconclusive, not failed: run it again);
+- the result states whether the smoke path was covered (`smoke=1/1` and `smoke_passes` > 0) or not, and whether the human latency path was (`latency` reads > 0).
 
 ## FAQ
 

@@ -33,6 +33,9 @@ internal sealed class PlayerSnapshot
     public bool PredictionReady { get; set; }
     // The newer 1.0.5 build: the lead time PrepareViewer used (latency-compensated for humans), for predicted smoke samples.
     public float PredictionSeconds { get; set; }
+    // Test-only (awh_compare): the NetChannel.EngineLatency PrepareViewer read for this viewer in this frame, NaN when it
+    // read none (a bot, prediction off, or not prepared yet). Compare checks it against the reference's own read.
+    public float EngineLatency = float.NaN;
     public Vector EyeLead { get; set; }
     public List<CEntityInstance> Entities { get; } = [];
     // False after Reset as in 1.0.5; BeginFrame always assigns it after Build, so no reader sees Build's value.
@@ -73,6 +76,7 @@ internal sealed class PlayerSnapshot
         PeekCell = -1;
         PredictionReady = false;
         PredictionSeconds = 0;
+        EngineLatency = float.NaN;
         EyeLead = default;
         Entities.Clear();
         Complete = false;
@@ -105,6 +109,7 @@ internal sealed class PlayerSnapshot
         PeekCell = -1;
         PredictionReady = false;
         PredictionSeconds = 0;
+        EngineLatency = float.NaN;
         EyeLead = default;
         Complete = false;
         Entities.Clear();

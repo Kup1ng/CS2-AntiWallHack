@@ -137,7 +137,9 @@ internal sealed class LineOfSight
 
         if (!viewer.Player.IsFakeClient && seconds > 0 && distance > 0)
         {
-            (seconds, distance) = CornerPrediction.Compensate(seconds, distance, viewer.Player.ServerSideClient.NetChannel.EngineLatency);
+            float latency = viewer.Player.ServerSideClient.NetChannel.EngineLatency;
+            viewer.EngineLatency = latency;
+            (seconds, distance) = CornerPrediction.Compensate(seconds, distance, latency);
         }
 
         viewer.PredictionSeconds = seconds;

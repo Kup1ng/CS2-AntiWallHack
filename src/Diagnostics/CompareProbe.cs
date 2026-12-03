@@ -120,6 +120,41 @@ internal static class CompareProbe
             $"available={(Available ? 1 : 0)}/captured={(Captured ? 1 : 0)}/volumes={Count}/disabled_until={DisabledUntil:R}/previous_time={PreviousTime:R}/explosions={Explosions.Count}");
     }
 
+    /// <summary>
+    /// The viewers whose NetChannel.EngineLatency both pipelines read in this frame (a human with corner prediction on,
+    /// prepared by both), and how many of those reads differ bit for bit; the first such slot and both values go to
+    /// slot, fork and reference. The two pipelines read the engine separately, so a drift between the reads (not a fork
+    /// defect) changes the lead and can show as only_new/only_old/pair_diff/trace_diff on that pass. -1 when unreadable.
+    /// </summary>
+    public static int LatencyReads(PlayerVisibility real, Reference.PlayerVisibility old, out int drift, out int slot, out float fork, out float reference)
+    {
+        drift = 0;
+        slot = -1;
+        fork = reference = float.NaN;
+
+        if (RealPlayers?.GetValue(real) is not PlayerSnapshot?[] players || OldPlayers?.GetValue(old) is not Reference.PlayerSnapshot?[] oldPlayers)
+            return -1;
+
+        int reads = 0;
+
+        for (int i = 0; i < Math.Min(players.Length, oldPlayers.Length); i++)
+        {
+            if (players[i] is not { } a || oldPlayers[i] is not { } b || float.IsNaN(a.EngineLatency) || float.IsNaN(b.EngineLatency))
+                continue;
+
+            reads++;
+
+            if (!Same(a.EngineLatency, b.EngineLatency) && drift++ == 0)
+            {
+                slot = i;
+                fork = a.EngineLatency;
+                reference = b.EngineLatency;
+            }
+        }
+
+        return reads;
+    }
+
     /// <summary>The fork's PlayerVisibility.filterSameTeam (whether teammates are filtered), null when unreadable.</summary>
     public static bool? FilterSameTeam(PlayerVisibility real) => RealFilterSameTeam?.GetValue(real) is bool on ? on : null;
 

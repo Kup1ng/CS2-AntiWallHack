@@ -5,7 +5,9 @@
 // PredictionSeconds for predicted smoke samples, at most 8 units of padding above the head, the ignore list's addresses
 // in a HashSet), checked against both DLLs decompiled with ilspycmd. Other edits: this header and the namespace line
 // (AntiWallHack.Reference: PlayerVisibility, LineOfSight, PlayerSnapshot and IgnoredEntityAddresses resolve to these
-// copies, every other type to the shared original).
+// copies, every other type to the shared original); in PrepareViewer, the EngineLatency read goes through a local that is
+// also stored in the test field viewer.EngineLatency (Compensate gets the same value), so awh_compare can check that
+// both pipelines read the same latency.
 
 using SwiftlyS2.Shared;
 using SwiftlyS2.Shared.Natives;
@@ -88,7 +90,9 @@ internal sealed class LineOfSight
 
         if (!viewer.Player.IsFakeClient && seconds > 0 && distance > 0)
         {
-            (seconds, distance) = CornerPrediction.Compensate(seconds, distance, viewer.Player.ServerSideClient.NetChannel.EngineLatency);
+            float latency = viewer.Player.ServerSideClient.NetChannel.EngineLatency;
+            viewer.EngineLatency = latency;
+            (seconds, distance) = CornerPrediction.Compensate(seconds, distance, latency);
         }
 
         viewer.PredictionSeconds = seconds;
