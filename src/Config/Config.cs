@@ -6,12 +6,15 @@ public sealed class Config
 {
     public bool Enabled { get; set; } = true;
     public bool Debug { get; set; } = false;
+    // 1.0.5: also filter teammates (FFA servers set mp_teammates_are_enemies instead; either one turns it on).
+    public bool FilterTeammates { get; set; } = false;
     public bool SmokeOcclusion { get; set; } = true;
     public int VisibleGraceTicks { get; set; } = 20;
+    // The author's newer 1.0.5 build (2026-12-03): BoundsPadding 28, CornerPredictionSeconds 0.2, CornerMaxDistance 48.
     public float BoundsPadding { get; set; } = 28;
     public bool CornerPrediction { get; set; } = true;
-    public float CornerPredictionSeconds { get; set; } = 0.1f;
-    public float CornerMaxDistance { get; set; } = 32;
+    public float CornerPredictionSeconds { get; set; } = 0.2f;
+    public float CornerMaxDistance { get; set; } = 48;
 
     internal static bool CanFilterWithConvar(string? value)
     {
@@ -42,17 +45,8 @@ public sealed class Config
         return value;
     }
 
-    internal const string DefaultText = """
-    {
-      "Enabled": true,
-      "Debug": false,
-      "SmokeOcclusion": true,
-      "VisibleGraceTicks": 20,
-      "BoundsPadding": 28,
-      "CornerPrediction": true,
-      "CornerPredictionSeconds": 0.1,
-      "CornerMaxDistance": 32
-    }
-    """;
+    // Exactly the newer 1.0.5 build's text (CRLF line breaks whatever the checkout's line endings are; the file written
+    // from it still ends with Environment.NewLine).
+    internal const string DefaultText = "{\r\n  \"Enabled\": true,\r\n  \"Debug\": false,\r\n  \"FilterTeammates\": false,\r\n  \"SmokeOcclusion\": true,\r\n  \"VisibleGraceTicks\": 20,\r\n  \"BoundsPadding\": 28,\r\n  \"CornerPrediction\": true,\r\n  \"CornerPredictionSeconds\": 0.2,\r\n  \"CornerMaxDistance\": 48\r\n}";
 }
 

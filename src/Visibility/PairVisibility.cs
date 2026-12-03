@@ -9,7 +9,7 @@ internal enum DirectVisibility : byte
     Held
 }
 
-internal sealed class PairVisibility
+internal sealed partial class PairVisibility
 {
     private readonly DirectVisibility[,] values = new DirectVisibility[64, 64];
     private readonly long[,] deadlines = new long[64, 64];

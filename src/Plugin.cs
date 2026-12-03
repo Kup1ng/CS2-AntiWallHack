@@ -5,7 +5,7 @@ using Microsoft.Extensions.Logging;
 
 namespace AntiWallHack;
 
-[PluginMetadata(Id = "AntiWallHack", Name = "AntiWallHack", Version = "1.0.3", Author = "M1K@c", Description = "Server-side visibility and smoke filtering for enemies.")]
+[PluginMetadata(Id = "AntiWallHack", Name = "AntiWallHack", Version = "1.0.5-ace.2", Author = "M1K@c", Description = "Server-side visibility and smoke filtering for enemies.")]
 public sealed partial class Plugin : BasePlugin
 {
     private Config config = new();
@@ -40,10 +40,11 @@ public sealed partial class Plugin : BasePlugin
             ConfigureTransmitConvar();
             transmitHook = new TransmitHook(Core, OnTransmit, OnFailure);
             RegisterEvents();
+            RegisterCommands();
             
             if (hotReload)
             {
-                SetMap(Core.Engine.GlobalVars.MapName.ToString(), Core.Engine.WorkshopId);
+                SetEngineMap(Core.Engine.GlobalVars.MapName.ToString());
                 physicsReady = mapLoaded && Core.EntitySystem.GetGameRules() != null;
             }
         }
@@ -70,26 +71,40 @@ public sealed partial class Plugin : BasePlugin
 
     private unsafe void OnTransmit(nint infos, int count)
     {
-        if (faulted || !config.Enabled || visibility == null || maps?.Current is not { } map || infos == 0 || count is < 1 or > 64)
+        TestSwitches.TransmitSeen = true;
+
+        if (faulted || !config.Enabled || visibility == null || infos == 0 || count is < 1 or > 64)
+            return;
+
+        long gate = Perf.Start();
+
+        // The newer 1.0.5 build checks the engine's map identity before it reads the VIS map (see CheckRuntimeMap).
+        if (!CheckRuntimeMap() || maps?.Current is not { } map)
             return;
 
         if (!Config.CanFilterWithConvar(dontTransmit?.ValueAsString))
         {
-            visibility.Reset();
+            ResetFilter();
             return;
         }
 
         var rules = Core.EntitySystem.GetGameRules();
+        Perf.Stop(PerfSection.Gate, gate);
 
         if (rules == null || rules.WarmupPeriod || rules.FreezePeriod || roundEnded)
         {
-            visibility.Reset();
+            ResetFilter();
             return;
         }
 
         int tick = Core.Engine.GlobalVars.TickCount;
 
+        long begin = Perf.Start();
         visibility.BeginFrame(tick, map);
+        Perf.Stop(PerfSection.BeginFrame, begin);
+        compare?.BeginPass(visibility);
+
+        long evaluate = Perf.Start();
 
         // A fresh reverse-direction reveal can cancel an earlier hide in this batch.
         for (int offset = 0; offset < count; offset++)
@@ -101,20 +116,90 @@ public sealed partial class Plugin : BasePlugin
             }
         }
 
+        if (TestSwitches.BotViewers)
+            visibility.EvaluateBots(tick, map);
+
+        Perf.Stop(PerfSection.Evaluate, evaluate);
+
         for (int i = 0; i < count; i++)
         {
             if (!TransmitInfo.TryRead(((nint*)infos)[i], out int slot, out nint primary, out nint suppressed))
                 continue;
 
-            var entities = visibility.GetHidden(slot, tick);
-            if (entities == null)
+            long hidden = Perf.Start();
+            bool filtered = visibility.TryGetHidden(slot, tick, out var indices);
+            Perf.Stop(PerfSection.Hidden, hidden);
+            compare?.Capture(slot, filtered, indices);
+            if (!filtered)
                 continue;
 
-            foreach (var entity in entities)
+            long withhold = Perf.Start();
+            int withheld = 0;
+
+            foreach (int index in indices)
             {
-                if (entity.IsValid)
-                    TransmitMask.Withhold((uint*)primary, (uint*)suppressed, (int)entity.Index);
+                if (TransmitMask.Withhold((uint*)primary, (uint*)suppressed, index))
+                    withheld++;
             }
+
+            Perf.Stop(PerfSection.Withhold, withhold, PerfCounter.Withheld, withheld);
+        }
+
+        // awh_peek (test only): reads this pass's withhold decisions; when off, this static test is its only cost.
+        if (PeekProbe.Active)
+            RunPeek(map, tick);
+
+        // awh_compare: upstream's pipeline on the same pass, after every withhold above (reads only, never throws).
+        compare?.RunTransmit(infos, count, tick, map, visibility);
+    }
+
+    // Test only (awh_test_bot_viewers 2): OnTransmit's evaluation and TryGetHidden for bot viewers, timed as a transmit
+    // call with 0 recipients, on a tick when CS2 sent no snapshot (no human, no CSTV). It withholds nothing.
+    private void DriveFromTick()
+    {
+        if (faulted || !config.Enabled || visibility == null)
+            return;
+
+        Perf.BeginTransmit();
+        try
+        {
+            // The same map check as OnTransmit (inside the timed, guarded part, as there), so bot tests see the same map state.
+            if (!CheckRuntimeMap() || maps?.Current is not { } map)
+                return;
+
+            var rules = Core.EntitySystem.GetGameRules();
+            if (rules == null || rules.WarmupPeriod || rules.FreezePeriod || roundEnded)
+            {
+                ResetFilter();
+                return;
+            }
+
+            int tick = Core.Engine.GlobalVars.TickCount;
+
+            long begin = Perf.Start();
+            visibility.BeginFrame(tick, map);
+            Perf.Stop(PerfSection.BeginFrame, begin);
+            compare?.BeginPass(visibility);
+
+            long evaluate = Perf.Start();
+            visibility.EvaluateBots(tick, map);
+            Perf.Stop(PerfSection.Evaluate, evaluate);
+
+            // The recipient half too (TryGetHidden per bot slot, timed as hidden), without withholding: there are no infos.
+            visibility.MeasureHiddenForBots(tick, compare);
+
+            if (PeekProbe.Active)
+                RunPeek(map, tick);
+
+            compare?.RunTick(tick, map, visibility);
+        }
+        catch (Exception error)
+        {
+            OnFailure(error);
+        }
+        finally
+        {
+            Perf.EndTransmit(0);
         }
     }
 
@@ -125,7 +210,17 @@ public sealed partial class Plugin : BasePlugin
 
         faulted = true;
 
+        ResetFilter();
+    }
+
+    // Every reset of the filter. While awh_compare is on, the upstream reference is reset at the same moment.
+    private void ResetFilter()
+    {
         visibility?.Reset();
+        compare?.OnReset();
+        // A stopped probe stays frozen at `off` for status/report; `awh_peek on` always builds a new one.
+        if (PeekProbe.Active)
+            peek?.OnFilterReset();
     }
 
     public override void Unload()
@@ -134,10 +229,14 @@ public sealed partial class Plugin : BasePlugin
         transmitHook = null;
 
         UnregisterEvents();
+        UnregisterCommands();
         maps?.Dispose();
         maps = null;
 
-        visibility?.Reset();
+        ResetFilter();
+        compare = null;
+        PeekProbe.Active = false;
+        peek = null;
 
         if (previousConvarValue != null && dontTransmit != null && Config.CanFilterWithConvar(dontTransmit.ValueAsString))
         {
