@@ -6,7 +6,9 @@
 //   to these copies, every other type, AttachmentTraversal and VisibilityRules included, to the shared original);
 // - the awh_test_bot_viewers switch in Eligible (its comment and expression, byte-identical to the fork's measurement
 //   branch perf/world-hit 50cecae), so bots can be reference viewers too; with the switch off it is 1.0.5's expression;
-// - two test counters, ReverseDirections and SameTeamHidden, which only count (awh_compare status shows them).
+// - four test counters, ReverseDirections, ReverseQueries, ReverseVisible and SameTeamHidden, which only count
+//   (awh_compare status shows them), and the optional reverse parameter of EvaluateDirection that feeds two of them;
+// - a read-only test accessor, FilterSameTeam (awh_compare arms only when it equals the fork's flag).
 
 using SwiftlyS2.Shared;
 using Microsoft.Extensions.Logging;
@@ -38,9 +40,13 @@ internal sealed class PlayerVisibility
     public int BudgetSkips => sight.BudgetSkips;
     public int HiddenPairs { get; private set; }
 
-    // Test counters (not in 1.0.5), never reset: reverse directions entered (a live bot target checked as the viewer)
-    // and hidden pairs of teammates returned by GetHidden.
+    // Test counters (not in 1.0.5), never reset: reverse directions entered (a live bot target checked as the viewer),
+    // the reverse directions that ran a query (NeedsQuery true) and those whose query answered Visible (only sight.Check
+    // gives Visible; such an answer extends the pair's reverse deadline, the path that cancels a hide), and hidden pairs
+    // of teammates returned by GetHidden.
     public long ReverseDirections { get; private set; }
+    public long ReverseQueries { get; private set; }
+    public long ReverseVisible { get; private set; }
     public long SameTeamHidden { get; private set; }
 
     // Test accessor (not in 1.0.5): whether teammates are filtered on the current frame.
@@ -298,19 +304,27 @@ internal sealed class PlayerVisibility
                 if (target.Player.IsFakeClient && Live(target.Player, target.Pawn))
                 {
                     ReverseDirections++;
-                    EvaluateDirection(other, slot, tick, map);
+                    EvaluateDirection(other, slot, tick, map, reverse: true);
                 }
             }
         }
     }
 
-    private void EvaluateDirection(int viewerSlot, int targetSlot, int tick, VisibilityMap map)
+    // reverse (test only) only selects the two reverse counters.
+    private void EvaluateDirection(int viewerSlot, int targetSlot, int tick, VisibilityMap map, bool reverse = false)
     {
         if (pairs.NeedsQuery(viewerSlot, targetSlot, tick))
         {
             var viewer = players[viewerSlot]!;
             var target = players[targetSlot]!;
             var value = target.Complete && Live(viewer.Player, viewer.Pawn) && Live(target.Player, target.Pawn) ? sight.Check(viewer, target, map) : DirectVisibility.Unknown;
+
+            if (reverse)
+            {
+                ReverseQueries++;
+                ReverseVisible += value == DirectVisibility.Visible ? 1 : 0;
+            }
+
             pairs.CompleteQuery(viewerSlot, targetSlot, tick, settings.VisibleGraceTicks, value);
         }
     }

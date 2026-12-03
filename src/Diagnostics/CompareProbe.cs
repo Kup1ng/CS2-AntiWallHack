@@ -16,6 +16,7 @@ internal static class CompareProbe
     private const BindingFlags Private = BindingFlags.NonPublic | BindingFlags.Instance;
     private static readonly FieldInfo? RealPlayers = typeof(PlayerVisibility).GetField("players", Private);
     private static readonly FieldInfo? RealPairs = typeof(PlayerVisibility).GetField("pairs", Private);
+    private static readonly FieldInfo? RealFilterSameTeam = typeof(PlayerVisibility).GetField("filterSameTeam", Private);
     private static readonly FieldInfo? OldPlayers = typeof(Reference.PlayerVisibility).GetField("players", Private);
     private static readonly FieldInfo? OldPairs = typeof(Reference.PlayerVisibility).GetField("pairs", Private);
     private static readonly FieldInfo? PairValues = typeof(PairVisibility).GetField("values", Private);
@@ -118,6 +119,9 @@ internal static class CompareProbe
         public string Describe() => string.Create(CultureInfo.InvariantCulture,
             $"available={(Available ? 1 : 0)}/captured={(Captured ? 1 : 0)}/volumes={Count}/disabled_until={DisabledUntil:R}/previous_time={PreviousTime:R}/explosions={Explosions.Count}");
     }
+
+    /// <summary>The fork's PlayerVisibility.filterSameTeam (whether teammates are filtered), null when unreadable.</summary>
+    public static bool? FilterSameTeam(PlayerVisibility real) => RealFilterSameTeam?.GetValue(real) is bool on ? on : null;
 
     /// <summary>"1", "0", or "?" when the flag could not be read.</summary>
     public static string Flag(bool? value) => value switch { true => "1", false => "0", null => "?" };
