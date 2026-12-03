@@ -1,6 +1,7 @@
 // Reference copy for the awh_compare harness (a fork test tool): ZusDev's release 1.0.5 PlayerVisibility, whose source
 // is not published, ported statement by statement from the 1.0.5 release DLL decompiled with ilspycmd and written in
-// the style of upstream commit 94270dd's src/Managers/PlayerVisibility.cs. Edits versus 1.0.5:
+// the style of upstream commit 94270dd's src/Managers/PlayerVisibility.cs. The author's newer 1.0.5 build (2026-12-03)
+// decompiles to the same PlayerVisibility. Edits versus 1.0.5:
 // - this header and the namespace line (AntiWallHack.Reference: PlayerVisibility, LineOfSight and PlayerSnapshot resolve
 //   to these copies, every other type, AttachmentTraversal and VisibilityRules included, to the shared original);
 // - the awh_test_bot_viewers switch in Eligible (its comment and expression, byte-identical to the fork's measurement

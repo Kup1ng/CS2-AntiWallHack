@@ -15,7 +15,7 @@ internal interface IHiddenSink
 
 /// <summary>
 /// awh_compare (fork test tool): after each pass of the fork's pipeline, runs upstream's pipeline (AntiWallHack.Reference,
-/// ZusDev's release 1.0.5 recovered from its DLL) on the same tick with the same viewers in the same order, as upstream's OnTransmit would, and compares
+/// ZusDev's newer 1.0.5 build of 2026-12-03 recovered from its DLL) on the same tick with the same viewers in the same order, as upstream's OnTransmit would, and compares
 /// per recipient what each would withhold. Everything runs on the game thread after the real pass, reads only, and
 /// never throws into the caller: the real pipeline's inputs and withholds do not change.
 /// </summary>
