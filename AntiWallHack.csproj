@@ -6,7 +6,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <!-- Release 1.0.5 stamps AssemblyVersion and FileVersion 1.0.5.0; the fork keeps that base and adds its suffix. -->
-    <Version>1.0.5-ace.1</Version>
+    <Version>1.0.5-ace.2</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
   <ItemGroup>

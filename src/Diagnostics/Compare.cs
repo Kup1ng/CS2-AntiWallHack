@@ -15,9 +15,12 @@ internal interface IHiddenSink
 
 /// <summary>
 /// awh_compare (fork test tool): after each pass of the fork's pipeline, runs upstream's pipeline (AntiWallHack.Reference,
-/// ZusDev's release 1.0.5 recovered from its DLL) on the same tick with the same viewers in the same order, as upstream's OnTransmit would, and compares
+/// ZusDev's newer 1.0.5 build of 2026-12-03 recovered from its DLL) on the same tick with the same viewers in the same order, as upstream's OnTransmit would, and compares
 /// per recipient what each would withhold. Everything runs on the game thread after the real pass, reads only, and
-/// never throws into the caller: the real pipeline's inputs and withholds do not change.
+/// never throws into the caller: the real pipeline's inputs and withholds do not change. One input is not shared: each
+/// pipeline reads a human viewer's NetChannel.EngineLatency itself, and nothing guarantees the engine returns the same
+/// value to both reads, so every pass compares the two reads (latency=reads/drift). Bots skip that read, so the human
+/// compensation path is compared only when real humans are on the server.
 /// </summary>
 internal sealed class CompareHarness : IHiddenSink
 {
@@ -472,6 +475,20 @@ internal sealed class CompareHarness : IHiddenSink
             }
         }
 
+        // The human latency path: each pipeline reads EngineLatency itself, so a pass where the reads differ is marked;
+        // only_new/only_old/pair_diff on such a pass may come from the drift, not from the fork. Only humans reach it.
+        int reads = CompareProbe.LatencyReads(real, reference, out int drift, out int driftSlot, out float forkLatency, out float refLatency);
+        pass.LatencyReads = reads < 0 ? 0 : reads;
+        pass.LatencyDrift = reads < 0 ? 1 : drift;
+
+        if ((reads < 0 || drift > 0) && detailsLeft > 0)
+        {
+            detailsLeft--;
+            logger.LogInformation("{Message}", reads < 0
+                ? $"[awh-compare] latency tick={tick} unreadable"
+                : string.Create(CultureInfo.InvariantCulture, $"[awh-compare] latency_drift tick={tick} viewers={drift} slot={driftSlot} new={forkLatency:R} old={refLatency:R}"));
+        }
+
         // Smoke coverage: the fork's smoke check had at least one active smoke volume on this tick.
         if (CompareProbe.SmokeVolumes(realSmoke) > 0)
             pass.SmokePasses = 1;
@@ -670,7 +687,7 @@ internal sealed class CompareHarness : IHiddenSink
 
     private struct Counts
     {
-        public long Passes, Skipped, Recipients, PairsNew, PairsOld, Both, OnlyNew, OnlyOld, StatusDiff, RefErrors, SmokePasses, SmokeDiff, PairDiff, TraceDiff, Reverse, ReverseQueries, ReverseVisible, SameTeam, Invalidations, InvalidatedReuse;
+        public long Passes, Skipped, Recipients, PairsNew, PairsOld, Both, OnlyNew, OnlyOld, StatusDiff, RefErrors, SmokePasses, SmokeDiff, PairDiff, TraceDiff, Reverse, ReverseQueries, ReverseVisible, SameTeam, Invalidations, InvalidatedReuse, LatencyReads, LatencyDrift;
 
         public void Add(in Counts pass)
         {
@@ -691,9 +708,11 @@ internal sealed class CompareHarness : IHiddenSink
             ReverseVisible += pass.ReverseVisible;
             SameTeam += pass.SameTeam;
             InvalidatedReuse += pass.InvalidatedReuse;
+            LatencyReads += pass.LatencyReads;
+            LatencyDrift += pass.LatencyDrift;
         }
 
         public readonly string Format(bool armed) => string.Create(CultureInfo.InvariantCulture,
-            $"passes={Passes} recipients={Recipients} pairs_hidden={PairsNew}/{PairsOld} entities_both={Both} only_new={OnlyNew} only_old={OnlyOld} status_diff={StatusDiff} pair_diff={PairDiff} trace_diff={TraceDiff} smoke_diff={SmokeDiff} ref_errors={RefErrors} smoke_passes={SmokePasses} reverse={Reverse}/{ReverseQueries}/{ReverseVisible} same_team_hidden={SameTeam} invalidations={Invalidations} invalidated_reuse={InvalidatedReuse} vacuous={(Passes > 0 && Both == 0 ? 1 : 0)} armed={(armed ? 1 : 0)} unarmed_passes={Skipped}");
+            $"passes={Passes} recipients={Recipients} pairs_hidden={PairsNew}/{PairsOld} entities_both={Both} only_new={OnlyNew} only_old={OnlyOld} status_diff={StatusDiff} pair_diff={PairDiff} trace_diff={TraceDiff} smoke_diff={SmokeDiff} ref_errors={RefErrors} smoke_passes={SmokePasses} reverse={Reverse}/{ReverseQueries}/{ReverseVisible} same_team_hidden={SameTeam} invalidations={Invalidations} invalidated_reuse={InvalidatedReuse} latency={LatencyReads}/{LatencyDrift} vacuous={(Passes > 0 && Both == 0 ? 1 : 0)} armed={(armed ? 1 : 0)} unarmed_passes={Skipped}");
     }
 }

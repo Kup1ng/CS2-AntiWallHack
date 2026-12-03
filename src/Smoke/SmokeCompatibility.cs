@@ -26,13 +26,15 @@ internal static class SmokeCompatibility
         return detonation == volumeOffset - DetonationBeforeVolume && inferno == volumeOffset + VolumeStructBytes;
     }
 
-    // Release 1.0.5's binary lists (the fork does not gate on them; SupportedSize only labels the log line, see Verify).
+    // The newer 1.0.5 build's binary lists (the release's plus Linux 41630264; the fork does not gate on them, SupportedSize
+    // only labels the log line, see Verify).
     public static bool Matches(bool windows, long size, uint crc) => windows
         ? size == 34628248 && crc == 4192197381u
         : (size == 41724600 && crc == 775764504u) || (size == 41726328 && (crc == 131044578u || crc == 705576273u)) || (size == 41804088 && crc == 2260596490u) ||
-          (size == 41807640 && crc == 4226228886u) || (size == 41619480 && crc == 1129058573u) || (size == 41628472 && crc == 2991476328u);
+          (size == 41807640 && crc == 4226228886u) || (size == 41619480 && crc == 1129058573u) || (size == 41628472 && crc == 2991476328u) ||
+          (size == 41630264 && crc == 594453152u);
 
-    public static bool SupportedSize(bool windows, long size) => windows ? size == 34628248 : size is 41619480 or 41628472 or 41724600 or 41726328 or 41804088 or 41807640;
+    public static bool SupportedSize(bool windows, long size) => windows ? size == 34628248 : size is 41619480 or 41628472 or 41630264 or 41724600 or 41726328 or 41804088 or 41807640;
 
     public static uint Crc32(Stream stream)
     {

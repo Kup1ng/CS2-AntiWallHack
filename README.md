@@ -104,10 +104,10 @@ The included config.jsonc contains:
   "FilterTeammates": false,
   "SmokeOcclusion": true,
   "VisibleGraceTicks": 20,
-  "BoundsPadding": 32,
+  "BoundsPadding": 28,
   "CornerPrediction": true,
-  "CornerPredictionSeconds": 0.1,
-  "CornerMaxDistance": 32
+  "CornerPredictionSeconds": 0.2,
+  "CornerMaxDistance": 48
 }
 ```
 
@@ -115,15 +115,25 @@ The included config.jsonc contains:
 
 Larger `BoundsPadding` and `CornerPrediction` values can make enemies available earlier. A longer `VisibleGraceTicks` period delays hiding them again. These settings trade stricter hiding for smoother appearances and prediction is an estimate not a guarantee.
 
+For players who still see enemies pop in, the author suggests:
+
+```jsonc
+  "BoundsPadding": 48,
+  "CornerPredictionSeconds": 0.2,
+  "CornerMaxDistance": 64
+```
+
+A `BoundsPadding` above 38 turns the VIS map off for every player (`VisibilityMap.TrustHull` refuses the padded hull), so every viewer-enemy pair is traced: more trace work per tick, and no pair is hidden by the VIS map alone.
+
 ## Performance
 
 Open paths can finish after one ray, fully blocked enemies can need all 12 sample rays, plus another 12 for predicted positions when players move.
 
 The plugin reuses visibility decisions within the same tick. If the shared trace budget runs out, it leaves affected enemies available instead of hiding them without a completed check. A smaller budget can reduce trace work but also reduce filtering coverage.
 
-## Fork base: release 1.0.5
+## Fork base: release 1.0.5 and the author's newer 1.0.5 build
 
-This fork follows ZusDev's **release 1.0.5** (`AntiWallHack.zip` of the 1.0.5 GitHub release), not the source on GitHub. The 1.0.5 source is not published, and the GitHub source (commit 94270dd) is not what the 1.0.4 release was built from either. The release DLLs were decompiled with ilspycmd (the plugin is GPL-3.0, so its code may be studied and ported) and compared with a build of 94270dd decompiled the same way. In this README and in the code comments, "upstream" means the 1.0.5 release.
+This fork follows ZusDev's **newer 1.0.5 build** of 2026-12-03 (see below), on top of **release 1.0.5** (`AntiWallHack.zip` of the 1.0.5 GitHub release), not the source on GitHub. The 1.0.5 source is not published, and the GitHub source (commit 94270dd) is not what the 1.0.4 release was built from either. The release DLLs were decompiled with ilspycmd (the plugin is GPL-3.0, so its code may be studied and ported) and compared with a build of 94270dd decompiled the same way. In this README and in the code comments, "upstream" means the 1.0.5 release, and since `1.0.5-ace.2` the newer 1.0.5 build where the comments say so.
 
 What 1.0.4 already had over 94270dd:
 
@@ -142,11 +152,22 @@ What 1.0.5 adds over 1.0.4, all ported:
 - the attachment walk refuses a null node; snapshots are pooled; the VIS loader's worker thread is kept off the game thread's CPU on Linux;
 - reworded log lines and a longer smoke binary list.
 
+What the newer 1.0.5 build adds over the 1.0.5 release, all ported. The author gave this build to the owner on 2026-12-03, still labelled 1.0.5 and not on GitHub yet (`AntiWallHack.zip`, sha256 `8b229c5ec4f45b2c9da354e657299fbfc5a1f948a9fac384d18fde74f21a0e22`); its DLL was decompiled the same way:
+
+- new defaults `BoundsPadding` 28, `CornerPredictionSeconds` 0.2, `CornerMaxDistance` 48 (the default config file is written with CRLF line breaks);
+- a human viewer's corner lead is compensated for its connection's latency (`NetChannel.EngineLatency`, read once per viewer per tick): up to 0.2 s of latency adds up to 0.1 s of lead time (at most 0.2 s) and up to 16 units of distance (at most the larger of the setting and 48). Bots get none. Predicted smoke samples use the compensated lead time;
+- the sample boxes are padded at most 8 units above the head (the sides keep the full padding);
+- the ignore list's addresses are kept in a hash set (the fork keeps its own exact scan, which answers the same question);
+- every pass first checks that the engine's map name and workshop id still resolve to the loaded map identity; a different one switches the map, none resets the filter; a workshop map named without its workshop path keeps its identity; with `Debug` on, each new identity line is logged once (the fork skips the resolve when the engine's names and the loaded identity repeat; on a map without a VIS file every pass still checks that the map's `.vpk` exists, as in that build);
+- on map load, a workshop path whose identity differs from the current one is resolved again;
+- one more Linux server binary on the smoke list (41630264);
+- the release zip also ships a `de_cbble` VIS file.
+
 The 1.0.5 release notes also mention an `mp_playerid` change. It is not in the 1.0.5 DLL (its only convar reads are `sv_enable_donttransmit` and `mp_teammates_are_enemies`), so the fork does not have it.
 
-What the fork keeps different from 1.0.5:
+What the fork keeps different from the newer 1.0.5 build:
 
-- speed work that withholds exactly what 1.0.5 withholds (each equivalence is explained in the code comments, and `awh_compare` checks it on a live server);
+- speed work that withholds exactly what that build withholds (each equivalence is explained in the code comments, and `awh_compare` checks it on a live server);
 - the smoke layout proof below instead of the binary list (the list only labels the log line);
 - test-only diagnostics: `awh_perf`, `awh_test_bot_viewers`, `awh_compare`, `awh_smoke_probe`, `awh_peek`.
 
@@ -174,7 +195,7 @@ On the test server (build 2000951, 10 bot viewers, 4 to 6 probe smokes on the pl
 
 ## Compare harness (fork test tool)
 
-The fork carries a copy of upstream's pipeline (release 1.0.5, ported from the decompiled DLL: `PlayerVisibility`, `LineOfSight` and `PlayerSnapshot` under `src/Reference/`, unchanged except for the `awh_test_bot_viewers` switch in its `Eligible`, four test counters and a read-only `FilterSameTeam` accessor). While compare is on, the copy runs after every pass of the fork's filter (each CheckTransmit call, and each tick-driven pass of `awh_test_bot_viewers 2`) on the same tick, with the same viewers in the same order. It has its own snapshots, pair state, trace budget and smoke state, and it never withholds anything. For each recipient the harness compares whether each side filters that recipient at all, and the set of entity indices each side would withhold. After each pass it also compares the two pipelines' internal state: every pair verdict and deadline (64x64), the trace and budget-skip counts, and the smoke filter's state. Every filter reset, per-player invalidation (spawn, death, disconnect) and HE detonation reaches both sides. The fork's withholds do not change, and with compare off the only added cost is a null test.
+The fork carries a copy of upstream's pipeline (release 1.0.5, ported from the decompiled DLL: `PlayerVisibility`, `LineOfSight` and `PlayerSnapshot` under `src/Reference/`, unchanged except for the `awh_test_bot_viewers` switch in its `Eligible`, four test counters, a read-only `FilterSameTeam` accessor and an `EngineLatency` snapshot field that records its latency read). While compare is on, the copy runs after every pass of the fork's filter (each CheckTransmit call, and each tick-driven pass of `awh_test_bot_viewers 2`) on the same tick, with the same viewers in the same order. It has its own snapshots, pair state, trace budget and smoke state, and it never withholds anything. For each recipient the harness compares whether each side filters that recipient at all, and the set of entity indices each side would withhold. After each pass it also compares the two pipelines' internal state: every pair verdict and deadline (64x64), the trace and budget-skip counts, and the smoke filter's state. Every filter reset, per-player invalidation (spawn, death, disconnect) and HE detonation reaches both sides. The fork's withholds do not change, and with compare off the only added cost is a null test and the fork's own `EngineLatency` field store (one float per human viewer per pass).
 
 Server console commands (not saved):
 
@@ -186,7 +207,7 @@ Server console commands (not saved):
 Every 5 s the log gets one line for the last 5 s, followed by the totals since `on`:
 
 ```text
-[awh-compare] passes=.. recipients=.. pairs_hidden=fork/upstream entities_both=.. only_new=.. only_old=.. status_diff=.. pair_diff=.. trace_diff=.. smoke_diff=.. ref_errors=.. smoke_passes=.. reverse=entered/queried/visible same_team_hidden=.. invalidations=.. invalidated_reuse=.. vacuous=0|1 armed=1 unarmed_passes=.. smoke=fork/upstream teammates=fork/upstream | since on: ...
+[awh-compare] passes=.. recipients=.. pairs_hidden=fork/upstream entities_both=.. only_new=.. only_old=.. status_diff=.. pair_diff=.. trace_diff=.. smoke_diff=.. ref_errors=.. smoke_passes=.. reverse=entered/queried/visible same_team_hidden=.. invalidations=.. invalidated_reuse=.. latency=reads/drift vacuous=0|1 armed=1 unarmed_passes=.. smoke=fork/upstream teammates=fork/upstream | since on: ...
 ```
 
 - `only_new` counts entities the fork withholds and upstream does not (the fork hides a visible enemy). `only_old` counts entities upstream withholds and the fork does not (the fork leaks an enemy). `status_diff` counts recipients that one side filtered and the other did not.
@@ -196,8 +217,9 @@ Every 5 s the log gets one line for the last 5 s, followed by the totals since `
 - `smoke=fork/upstream` shows whether smoke filtering is on in each pipeline (1 on, 0 off). `smoke_passes` counts passes in which the fork's smoke check had at least one smoke on the map. With `smoke=0/0` or `smoke_passes=0` the run did not test the smoke path, and the result must say so.
 - `reverse` gives three counts of upstream's reverse (bot as viewer) directions: entered, those that ran a query, and those whose query answered Visible (the answer that extends the pair's reverse deadline and cancels a hide). `same_team_hidden` counts the hidden teammate pairs upstream returned. `teammates=fork/upstream` shows whether each side filters teammates. With `reverse=0/0/0` the run did not exercise the bot path, and with a last count of 0 it did not exercise the reverse deadline; with `same_team_hidden=0` it did not exercise teammate filtering.
 - `invalidations` counts the per-player invalidations (spawn, death, disconnect) while armed, and `invalidated_reuse` the passes that reused a frame after such an invalidation (a second pass in the same tick). With `invalidations=0` the run did not exercise per-player invalidation; with `invalidated_reuse=0` it did not exercise the reused-frame case.
+- `latency=reads/drift` covers the human latency path. Each pipeline reads a human viewer's `NetChannel.EngineLatency` itself; `reads` counts the viewers whose latency both read, and `drift` those whose two reads differ. A drift changes that viewer's lead in one pipeline only, so mismatches on such a pass are not evidence against the fork. Bots never reach this path, so a bot-only run (`awh_test_bot_viewers`) shows `reads=0` and says nothing about it: the human path is compared only when real humans with corner prediction are on the server. `CornerPrediction.Compensate` and `Lead` are shared by both pipelines, so `awh_compare` cannot catch a transcription error in them; they were checked against the decompiled build instead.
 - `vacuous=1` means passes were counted but no entity was withheld by either side, so nothing was really compared.
-- The first 20 mismatches on each map get their own line: `mismatch` (the tick, the recipient's slot and team, the entity's index and designer name, the side that withheld it, the owning player's slot, and both sides' pair verdict for that viewer and owner), `status`, `pair` (the first differing cell of the pass and both sides' verdict), `traces` (both sides' counts) or `smoke_state` (both sides' smoke state).
+- The first 20 mismatches on each map get their own line: `mismatch` (the tick, the recipient's slot and team, the entity's index and designer name, the side that withheld it, the owning player's slot, and both sides' pair verdict for that viewer and owner), `status`, `pair` (the first differing cell of the pass and both sides' verdict), `traces` (both sides' counts), `smoke_state` (both sides' smoke state) or `latency_drift` (the number of drifting viewers, the first one's slot and both reads).
 - Recipients are the CheckTransmit recipients. With `awh_test_bot_viewers 2` they are the bot viewers. Mode 2 only runs on ticks when CS2 sends no snapshot to anyone, so it needs CSTV off (`tv_enable 0`): with CSTV on, the only recipient is the CSTV client, which neither side filters, and nothing is compared. With `awh_test_bot_viewers 1`, both sides evaluate bots as viewers, but only real recipients have their withheld sets compared; the bots' pair verdicts are still compared through `pair_diff`. Mode 1 without a human compares no sets.
 - Do not read `awh_perf` timings while compare is on, because the reference runs inside the timed transmit call.
 
@@ -207,7 +229,8 @@ A run passes only if all of these hold:
 - `only_new`, `only_old`, `status_diff`, `pair_diff`, `trace_diff`, `smoke_diff` and `ref_errors` are all 0;
 - the `selftest` line says `PASS`;
 - the server log has no `Smoke filtering disabled` line (either wording) after plugin load or `awh_compare on`, and no `AntiWallHack filtering stopped` line;
-- the result states whether the smoke path was covered (`smoke=1/1` and `smoke_passes` > 0) or not.
+- the latency `drift` is 0 (with drift, the run is inconclusive, not failed: run it again);
+- the result states whether the smoke path was covered (`smoke=1/1` and `smoke_passes` > 0) or not, and whether the human latency path was (`latency` reads > 0).
 
 ## Peek probe (fork test tool)
 

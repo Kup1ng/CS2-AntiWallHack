@@ -27,6 +27,19 @@ internal static class MapIdentity
         return Resolve(map, workshopHint == "0" ? "" : workshopHint);
     }
 
+    // The newer 1.0.5 build (2026-12-03): the identity of a map the engine names while a VIS map is loaded. A bare map name
+    // equal to the current identity's last segment keeps the current (valid) identity, so a workshop map the engine names
+    // without its workshop path stays the same map; anything else resolves with the addon ("0" meaning none).
+    public static string ResolveRuntime(string current, string map, string addon = "")
+    {
+        if (Token(map) && Resolve(current) == current && current.Length != 0 && current.Split('/')[^1] == map)
+        {
+            return current;
+        }
+
+        return Resolve(map, addon == "0" ? "" : addon);
+    }
+
     public static string Resolve(string map, string addon = "")
     {
         if (map.StartsWith("workshop/", StringComparison.Ordinal))
