@@ -14,6 +14,7 @@ public sealed partial class Plugin
         commands.Add(Core.Command.RegisterCommand("awh_test_bot_viewers", OnBotViewersCommand, true));
         commands.Add(Core.Command.RegisterCommand("awh_compare", OnCompareCommand, true));
         commands.Add(Core.Command.RegisterCommand("awh_smoke_probe", OnSmokeProbeCommand, true));
+        commands.Add(Core.Command.RegisterCommand("awh_peek", OnPeekCommand, true));
     }
 
     private void UnregisterCommands()
@@ -25,6 +26,7 @@ public sealed partial class Plugin
         Perf.End();
         TestSwitches.BotViewers = false;
         TestSwitches.TickDriver = false;
+        PeekProbe.Active = false;
     }
 
     private static string Argument(ICommandContext context) => context.Args.Length > 0 ? context.Args[0].Trim().Trim('"').ToLowerInvariant() : "";

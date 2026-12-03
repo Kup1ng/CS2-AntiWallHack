@@ -141,6 +141,10 @@ public sealed partial class Plugin : BasePlugin
             Perf.Stop(PerfSection.Withhold, withhold, PerfCounter.Withheld, withheld);
         }
 
+        // awh_peek (test only): reads this pass's withhold decisions; when off, this static test is its only cost.
+        if (PeekProbe.Active)
+            RunPeek(map, tick);
+
         // awh_compare: upstream's pipeline on the same pass, after every withhold above (reads only, never throws).
         compare?.RunTransmit(infos, count, tick, map, visibility);
     }
@@ -175,6 +179,10 @@ public sealed partial class Plugin : BasePlugin
 
             // The recipient half too (TryGetHidden per bot slot, timed as hidden), without withholding: there are no infos.
             visibility.MeasureHiddenForBots(tick, compare);
+
+            if (PeekProbe.Active)
+                RunPeek(map, tick);
+
             compare?.RunTick(tick, map, visibility);
         }
         catch (Exception error)
@@ -202,6 +210,7 @@ public sealed partial class Plugin : BasePlugin
     {
         visibility?.Reset();
         compare?.OnReset();
+        peek?.OnFilterReset();
     }
 
     public override void Unload()
@@ -216,6 +225,8 @@ public sealed partial class Plugin : BasePlugin
 
         ResetFilter();
         compare = null;
+        PeekProbe.Active = false;
+        peek = null;
 
         if (previousConvarValue != null && dontTransmit != null && Config.CanFilterWithConvar(dontTransmit.ValueAsString))
         {
