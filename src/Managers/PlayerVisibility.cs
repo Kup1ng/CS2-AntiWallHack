@@ -453,6 +453,9 @@ internal sealed partial class PlayerVisibility
             // answer there extends deadlines[slot, other] too (CompleteQuery's reverse deadline), so a human who comes
             // into a bot's sight keeps receiving that bot for the grace window even if the human's own rays are blocked.
             // Live(target) is the pass memo (see pass), equal to 1.0.5's fresh Live(target.Player, target.Pawn).
+            // IsFakeClient is read before Live, as in 1.0.5 (and 1.0.4). SwiftlyS2's IsFakeClient throws on a disposed
+            // player where IsValid does not, so a target snapshot whose player was disposed after BeginFrame (only
+            // reachable through a second pass in the same tick) would stop the filter here, as it would stop 1.0.5's.
             if (target.Player.IsFakeClient && Live(target))
             {
                 counts.Reverse++;

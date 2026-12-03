@@ -28,6 +28,7 @@ internal sealed class CompareHarness : IHiddenSink
     private readonly ISwiftlyCore core;
     private readonly ILogger logger;
     private readonly Reference.PlayerVisibility reference;
+    private readonly PlayerVisibility fork;
 
     // Both pipelines' SmokeManagers (readonly fields all the way down, so fixed for the harness's life); null if unreadable.
     private readonly SmokeManager? realSmoke;
@@ -44,6 +45,8 @@ internal sealed class CompareHarness : IHiddenSink
     private bool passOpen;
     private int realHiddenBase;
     private long refReverseBase;
+    private long refReverseQueriesBase;
+    private long refReverseVisibleBase;
     private long refSameTeamBase;
 
     // Stamped index sets for one recipient's comparison: real, reference, and real indices already counted.
@@ -60,6 +63,15 @@ internal sealed class CompareHarness : IHiddenSink
     private bool selftestPending;
     private int errorLogs;
     private int smokeRefusals;
+    private int teammateRefusals;
+
+    // The harder invalidation case: an invalidation after a pass of tick T, then another pass of tick T, which reuses the
+    // frame (BeginFrame returns early on both sides). lastPassTick is the tick of the reference's last BeginFrame since
+    // its last Reset (int.MinValue when none); invalidatedTick the tick of the last invalidation since that pass.
+    private int lastPassTick = int.MinValue;
+    private int invalidatedTick = int.MinValue;
+    private bool reusePass;
+
     private int detailsLeft = MaxDetails;
     private VisibilityMap? lastMap;
     private long nextReport;
@@ -68,6 +80,7 @@ internal sealed class CompareHarness : IHiddenSink
     public CompareHarness(ISwiftlyCore core, Config settings, PlayerVisibility real)
     {
         this.core = core;
+        fork = real;
         logger = core.Logger;
         reference = new Reference.PlayerVisibility(core, settings);
         realSmoke = CompareProbe.Smoke(real);
@@ -75,7 +88,7 @@ internal sealed class CompareHarness : IHiddenSink
         nextReport = Stopwatch.GetTimestamp() + ReportSeconds * Stopwatch.Frequency;
     }
 
-    /// <summary>Whether passes are counted: set at the first joint reset at which both pipelines' smoke state agrees.</summary>
+    /// <summary>Whether passes are counted: set at the first joint reset at which both pipelines' smoke state and same-team flag agree.</summary>
     public bool Armed => armed;
 
     /// <summary>Injects one drop and one add into the next comparable recipient's fork set (harness copy only).</summary>
@@ -137,11 +150,10 @@ internal sealed class CompareHarness : IHiddenSink
 
         try
         {
-            Prepare(map);
+            Prepare(map, tick);
             reference.BeginFrame(tick, map);
             int refHiddenBase = reference.HiddenPairs;
-            refReverseBase = reference.ReverseDirections;
-            refSameTeamBase = reference.SameTeamHidden;
+            TakeCounterBases();
 
             // Upstream's evaluation order: the rotated infos, then (awh_test_bot_viewers 1|2) the bots in slot order.
             for (int offset = 0; offset < count; offset++)
@@ -188,11 +200,10 @@ internal sealed class CompareHarness : IHiddenSink
 
         try
         {
-            Prepare(map);
+            Prepare(map, tick);
             reference.BeginFrame(tick, map);
             int refHiddenBase = reference.HiddenPairs;
-            refReverseBase = reference.ReverseDirections;
-            refSameTeamBase = reference.SameTeamHidden;
+            TakeCounterBases();
             EvaluateBots(tick, map);
 
             Array.Fill(captureOf, -1);
@@ -217,10 +228,11 @@ internal sealed class CompareHarness : IHiddenSink
         }
     }
 
-    /// <summary>Every reset of the real filter resets the reference with it; the first one with agreeing smoke state arms counting.</summary>
+    /// <summary>Every reset of the real filter resets the reference with it; the first one with agreeing smoke state and same-team flag arms counting.</summary>
     public void OnReset()
     {
         passOpen = false;
+        ForgetFrame();
 
         try
         {
@@ -230,7 +242,7 @@ internal sealed class CompareHarness : IHiddenSink
             // previousTime. Only the fork's holds HE detonations from before 'on' (and entries it has not pruned yet,
             // since it prunes only when it captures), which also count toward its 64-entry cap. Copying that memory into
             // the reference makes the two SmokeManagers equal; SmokeDiff checks it before arming.
-            if (!armed && SmokeAgrees())
+            if (!armed && SmokeAgrees() && TeammatesAgree())
             {
                 string? diff = CompareProbe.SyncSmokeMemory(realSmoke, refSmoke) ? CompareProbe.SmokeDiff(realSmoke, refSmoke) : "smoke memory unreadable";
 
@@ -257,6 +269,14 @@ internal sealed class CompareHarness : IHiddenSink
     {
         try
         {
+            invalidatedTick = tick;
+
+            if (armed)
+            {
+                window.Invalidations++;
+                total.Invalidations++;
+            }
+
             reference.InvalidatePlayer(slot, tick);
         }
         catch (Exception error)
@@ -292,8 +312,10 @@ internal sealed class CompareHarness : IHiddenSink
     /// <summary>The running totals since 'on'.</summary>
     public string Status() => "[awh-compare] since on: " + total.Format(armed) + " " + SmokeLabel() + " " + TeammatesLabel() + (selftestPending ? " selftest=pending" : "");
 
-    // teammates=0|1: whether the reference filters teammates on its current frame (FilterTeammates or mp_teammates_are_enemies).
-    private string TeammatesLabel() => "teammates=" + (reference.FilterSameTeam ? "1" : "0");
+    // teammates=<fork>/<upstream>: whether each side filters teammates on its current frame (FilterTeammates or
+    // mp_teammates_are_enemies; 1 yes, 0 no, ? unreadable).
+    private string TeammatesLabel() =>
+        "teammates=" + CompareProbe.Flag(CompareProbe.FilterSameTeam(fork)) + "/" + CompareProbe.Flag(reference.FilterSameTeam);
 
     // smoke=<fork>/<upstream>: SmokeManager.available on each side right now (1 on, 0 off, ? unreadable). With 0/0 the
     // smoke path (IsSmokeHidden, SmokeManager) is not exercised at all, so a clean run says nothing about smoke.
@@ -321,13 +343,58 @@ internal sealed class CompareHarness : IHiddenSink
         return false;
     }
 
-    private void Prepare(VisibilityMap map)
+    // Each side takes its same-team flag at its first BeginFrame of a new tick (a Reset keeps it), and the reference
+    // starts with false. On an FFA server or with FilterTeammates the fork's flag can already be true when the harness
+    // would arm, for example at 'on' during warmup or freeze time, when passes reset the filter and never reach
+    // BeginFrame. The reference's next BeginFrame would then flip its flag with a full Reset that the fork does not run,
+    // and the pair state would differ for no fault of the fork. So the harness arms only when the two flags are equal;
+    // after any reference BeginFrame they are, because both sides read the same convar on the same tick.
+    private bool TeammatesAgree()
+    {
+        bool? realOn = CompareProbe.FilterSameTeam(fork);
+
+        if (realOn != null && realOn == reference.FilterSameTeam)
+            return true;
+
+        if (teammateRefusals < MaxErrorLogs)
+        {
+            teammateRefusals++;
+            logger.LogWarning("{Message}", "[awh-compare] teammates_diff: not arming, " + TeammatesLabel() +
+                " (fork/upstream). The reference takes the flag at its next live pass; counting starts at the filter reset after that.");
+        }
+
+        return false;
+    }
+
+    // Before the reference's BeginFrame: the per-map detail budget, and whether this pass reuses a frame an invalidation
+    // touched (an invalidation since the last pass, at this tick, after a pass of this tick).
+    private void Prepare(VisibilityMap map, int tick)
     {
         if (!ReferenceEquals(map, lastMap))
         {
             lastMap = map;
             detailsLeft = MaxDetails;
         }
+
+        reusePass = invalidatedTick == tick && lastPassTick == tick;
+        invalidatedTick = int.MinValue;
+        lastPassTick = tick;
+    }
+
+    // A reset of the reference: its next BeginFrame builds a new frame whatever the tick.
+    private void ForgetFrame()
+    {
+        lastPassTick = int.MinValue;
+        invalidatedTick = int.MinValue;
+        reusePass = false;
+    }
+
+    private void TakeCounterBases()
+    {
+        refReverseBase = reference.ReverseDirections;
+        refReverseQueriesBase = reference.ReverseQueries;
+        refReverseVisibleBase = reference.ReverseVisible;
+        refSameTeamBase = reference.SameTeamHidden;
     }
 
     // Upstream with the test switch evaluated bots after the infos, in slot order, from its own snapshots. Marking every
@@ -364,6 +431,9 @@ internal sealed class CompareHarness : IHiddenSink
         pass.PairsNew = real.HiddenPairs - realHiddenBase;
         pass.PairsOld = reference.HiddenPairs - refHiddenBase;
         pass.Reverse = reference.ReverseDirections - refReverseBase;
+        pass.ReverseQueries = reference.ReverseQueries - refReverseQueriesBase;
+        pass.ReverseVisible = reference.ReverseVisible - refReverseVisibleBase;
+        pass.InvalidatedReuse = reusePass ? 1 : 0;
         pass.SameTeam = reference.SameTeamHidden - refSameTeamBase;
 
         if (!armed)
@@ -573,6 +643,7 @@ internal sealed class CompareHarness : IHiddenSink
         total.RefErrors++;
         passOpen = false;
         armed = false;
+        ForgetFrame();
 
         if (errorLogs < MaxErrorLogs)
         {
@@ -599,7 +670,7 @@ internal sealed class CompareHarness : IHiddenSink
 
     private struct Counts
     {
-        public long Passes, Skipped, Recipients, PairsNew, PairsOld, Both, OnlyNew, OnlyOld, StatusDiff, RefErrors, SmokePasses, SmokeDiff, PairDiff, TraceDiff, Reverse, SameTeam;
+        public long Passes, Skipped, Recipients, PairsNew, PairsOld, Both, OnlyNew, OnlyOld, StatusDiff, RefErrors, SmokePasses, SmokeDiff, PairDiff, TraceDiff, Reverse, ReverseQueries, ReverseVisible, SameTeam, Invalidations, InvalidatedReuse;
 
         public void Add(in Counts pass)
         {
@@ -616,10 +687,13 @@ internal sealed class CompareHarness : IHiddenSink
             PairDiff += pass.PairDiff;
             TraceDiff += pass.TraceDiff;
             Reverse += pass.Reverse;
+            ReverseQueries += pass.ReverseQueries;
+            ReverseVisible += pass.ReverseVisible;
             SameTeam += pass.SameTeam;
+            InvalidatedReuse += pass.InvalidatedReuse;
         }
 
         public readonly string Format(bool armed) => string.Create(CultureInfo.InvariantCulture,
-            $"passes={Passes} recipients={Recipients} pairs_hidden={PairsNew}/{PairsOld} entities_both={Both} only_new={OnlyNew} only_old={OnlyOld} status_diff={StatusDiff} pair_diff={PairDiff} trace_diff={TraceDiff} smoke_diff={SmokeDiff} ref_errors={RefErrors} smoke_passes={SmokePasses} reverse={Reverse} same_team_hidden={SameTeam} vacuous={(Passes > 0 && Both == 0 ? 1 : 0)} armed={(armed ? 1 : 0)} unarmed_passes={Skipped}");
+            $"passes={Passes} recipients={Recipients} pairs_hidden={PairsNew}/{PairsOld} entities_both={Both} only_new={OnlyNew} only_old={OnlyOld} status_diff={StatusDiff} pair_diff={PairDiff} trace_diff={TraceDiff} smoke_diff={SmokeDiff} ref_errors={RefErrors} smoke_passes={SmokePasses} reverse={Reverse}/{ReverseQueries}/{ReverseVisible} same_team_hidden={SameTeam} invalidations={Invalidations} invalidated_reuse={InvalidatedReuse} vacuous={(Passes > 0 && Both == 0 ? 1 : 0)} armed={(armed ? 1 : 0)} unarmed_passes={Skipped}");
     }
 }
