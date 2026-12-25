@@ -173,6 +173,14 @@ What the fork keeps different from the newer 1.0.5 build:
 
 The plugin version is `1.0.5-ace.N`.
 
+## VIS tables of this fork's releases
+
+A VIS table belongs to one exact build of a map's `.vpk` (its size and hash are in the table's header). When a CS2 update ships a newer file of a map, the plugin refuses the old table (`VIS validation failed: VIS source size changed`) and hides nobody on that map until a new table is there.
+
+`1.0.5-ace.3` changes only data: new tables for `de_mirage`, `de_inferno` and `de_cache`, baked from the map files of CS2 1.42.0.2 (December 16, 2026). The other nine tables are the ones of `1.0.5-ace.2` and are still valid on that build. The plugin's code is the same but for its version.
+
+The tables were made with ZusDev's [VisBaker](https://github.com/ZusDev/VisBaker) 1.0.0 (MIT) and one small addition: these three map files store some numbers with two KV3 value types VisBaker 1.0.0 does not know (26 and 27, the constants 0 and 1 as uint32), so it stops at them with `Unknown KV3 type: 26`. The addition and how to build it are in [`tools/visbaker`](tools/visbaker). With it, VisBaker still makes the nine other tables byte for byte as they were released.
+
 ## Smoke filtering on new CS2 builds (fork)
 
 Upstream turns smoke filtering off on any server binary it has not checked by hand, so every CS2 update leaves smokes hiding nobody until a new release. This fork keeps smoke filtering on and makes every smoke prove that the private smoke data is still where the plugin reads it:

@@ -1,0 +1,25 @@
+--- a/Source2/Kv3Binary.cs
++++ b/Source2/Kv3Binary.cs
+@@ -54,6 +54,9 @@
+     Int32AsByte = 23,
+     ArrayTypeByteLength = 24,
+     ArrayTypeAuxiliaryBuffer = 25,
++    // Constants without a payload, written by the map compiler since December 2026 (CS2 1.42.0.x).
++    UInt32Zero = 26,
++    UInt32One = 27,
+   }
+ 
+   private struct Cursor(ArraySegment<byte> segment)
+@@ -253,6 +256,12 @@
+       case NodeType.Int64One:
+         visitor.Int(name, 1);
+         return;
++      case NodeType.UInt32Zero:
++        visitor.Int(name, 0);
++        return;
++      case NodeType.UInt32One:
++        visitor.Int(name, 1);
++        return;
+       case NodeType.DoubleZero:
+         visitor.Real(name, 0d);
+         return;
