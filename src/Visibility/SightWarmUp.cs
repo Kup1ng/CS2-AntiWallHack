@@ -27,7 +27,7 @@ internal static class SightWarmUp
 
         CompileAll(token);
 
-        using var moving = new MovingWalls { Stops = static (_, _) => true };
+        using var moving = new MovingWalls { Stops = static (_, _) => MovingWalls.Passed };
         using var smokes = new SmokeWalls();
         using var field = new SightField(tree, Players, new SightSettings(), moving) { Smokes = smokes };
         var random = new Random(1);
@@ -38,7 +38,7 @@ internal static class SightWarmUp
         for (int round = 0; round < Rounds; round++)
         {
             Place(tree, random, players, ways);
-            moving.BeginTick();
+            moving.Clear();
 
             for (int i = 0; i < Players; i++)
                 moving.Add(players[i].Origin + ways[i], players[i].Origin + ways[i] + new Vector3(64, 8, 100));
@@ -47,6 +47,7 @@ internal static class SightWarmUp
             {
                 token.ThrowIfCancellationRequested();
                 SmokeOcclusion.Prepare(smoke);
+                moving.BeginTick();
                 smokes.BeginTick();
                 smokes.Add(smoke);
                 field.BeginTick();

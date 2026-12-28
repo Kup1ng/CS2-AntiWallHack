@@ -18,7 +18,11 @@ internal sealed partial class TreeSight : IDisposable
     private readonly Config settings;
     private readonly SightTree tree;
     private readonly SightField lines;
+    private readonly EngineLines engine;
+    private readonly MovingWalls moving;
+    private readonly Things things;
     private PlayerSnapshot?[] players = [];
+    private int now;
 
     /// <summary>Makes the state for a tree.</summary>
     public TreeSight(ISwiftlyCore core, Config settings, SightTree tree)
@@ -26,7 +30,10 @@ internal sealed partial class TreeSight : IDisposable
         this.core = core;
         this.settings = settings;
         this.tree = tree;
-        lines = new SightField(tree, Slots, new SightSettings(settings.BoundsPadding, settings.CornerPrediction ? settings.CornerPredictionSeconds : 0, settings.CornerMaxDistance));
+        engine = new EngineLines(core);
+        moving = new MovingWalls { Stops = Stops };
+        things = new Things(core, moving);
+        lines = new SightField(tree, Slots, new SightSettings(settings.BoundsPadding, settings.CornerPrediction ? settings.CornerPredictionSeconds : 0, settings.CornerMaxDistance), moving);
     }
 
     /// <summary>What this tick has cost so far.</summary>
@@ -36,7 +43,10 @@ internal sealed partial class TreeSight : IDisposable
     public void BeginTick(int tick, PlayerSnapshot?[] frame)
     {
         long started = Perf.Start();
-        players = frame;
+        (players, now) = (frame, tick);
+        engine.BeginTick();
+        moving.BeginTick();
+        things.BeginTick(tick);
         lines.BeginTick();
 
         for (int slot = 0; slot < Slots; slot++)
@@ -54,12 +64,28 @@ internal sealed partial class TreeSight : IDisposable
     }
 
     /// <summary>Whether the viewer has the target in sight on this tick; unknown when that could not be told.</summary>
-    public DirectVisibility Check(PlayerSnapshot viewer, PlayerSnapshot target) => lines.Look(viewer.Slot, target.Slot) switch
+    public DirectVisibility Check(PlayerSnapshot viewer, PlayerSnapshot target)
     {
-        SightAnswer.Clear => DirectVisibility.Visible,
-        SightAnswer.Stopped => DirectVisibility.Hidden,
-        _ => DirectVisibility.Unknown,
+        engine.Between(viewer, target);
+
+        return lines.Look(viewer.Slot, target.Slot) switch
+        {
+            SightAnswer.Clear => DirectVisibility.Visible,
+            SightAnswer.Stopped when now >= shownUntil[viewer.Slot] => DirectVisibility.Hidden,
+            _ => DirectVisibility.Unknown,
+        };
+    }
+
+    // The engine's word on a line that touches the box of a door or a prop.
+    private int Stops(Vector3 from, Vector3 to) => engine.Ask(from, to) switch
+    {
+        EngineAnswer.Clear => MovingWalls.Passed,
+        EngineAnswer.Stopped => things.BoxOf(engine.By),
+        _ => MovingWalls.Unsure,
     };
+
+    /// <summary>Somebody spawned, died or left: nothing remembered of this slot holds any more.</summary>
+    public void Forget(int slot) => shownUntil[slot] = 0;
 
     /// <summary>awh_peek: whether walls alone hide the target.</summary>
     public bool Walled(int viewer, int target) => lines.Walled(viewer, target);
@@ -67,13 +93,20 @@ internal sealed partial class TreeSight : IDisposable
     /// <summary>All pairs of the tick have been asked about.</summary>
     public void EndEvaluate()
     {
+        Audit();
         var counts = lines.Counts;
         Perf.Count(PerfCounter.TreeWalks, counts.Walks);
         Perf.Count(PerfCounter.TreeUndecided, counts.Undecided);
+        Perf.Count(PerfCounter.TreeEngine, engine.Asked);
     }
 
     private static Vector3 Plain(SwiftlyS2.Shared.Natives.Vector v) => new(v.X, v.Y, v.Z);
 
     /// <summary>Frees everything but the tree.</summary>
-    public void Dispose() => lines.Dispose();
+    public void Dispose()
+    {
+        things.Dispose();
+        lines.Dispose();
+        moving.Dispose();
+    }
 }

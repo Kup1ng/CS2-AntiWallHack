@@ -10,6 +10,9 @@ internal sealed partial class PlayerVisibility
     /// <summary>Whether the sight tree answers; false while the older check does.</summary>
     public bool UsesTree => treeSight != null;
 
+    /// <summary>Why the tree in use must be given up; null while it may be used.</summary>
+    public string? TreeFault => treeSight?.Fault;
+
     /// <summary>
     /// Changes to a map's tree, or back to the older check with null. Between two passes only, and before the tree used
     /// until now is freed. The caller resets the filter.

@@ -80,6 +80,8 @@ internal sealed partial class PlayerVisibility
         pairs.Invalidate(slot, tick, settings.VisibleGraceTicks);
         Array.Clear(evaluated);
 
+        treeSight?.Forget(slot);
+
         pass++;
         sight.Pass = pass;
     }

@@ -52,7 +52,7 @@ public struct SightCounts
     /// <summary>Pairs hidden by smoke alone.</summary>
     public int InSmoke;
 
-    /// <summary>Pairs left undecided because the tick's walks were used up.</summary>
+    /// <summary>Pairs left undecided because the tick's walks or its engine lines were used up.</summary>
     public int Undecided;
 }
 
@@ -163,8 +163,8 @@ public sealed unsafe class SightField : IDisposable
         {
             int point = (clear - 1) & 127, start = (clear - 1) >> 7 & 1, turn = (clear - 1) >> 8;
 
-            if (start < starts && points.Again(target, point, turn, out var at) && Reaches(Start(viewer, start), at, true, out _))
-                return PastSmoke(viewer, target, pair);
+            if (start < starts && points.Again(target, point, turn, out var at) && Reaches(Start(viewer, start), at, out _, out bool untold))
+                return untold ? Undecided() : PastSmoke(viewer, target, pair);
 
             clear = 0;
         }
@@ -208,19 +208,15 @@ public sealed unsafe class SightField : IDisposable
                 int point = left.Next;
 
                 if (counts.Walks >= WalksAllowed)
-                {
-                    counts.Undecided++;
-                    return SightAnswer.Undecided;
-                }
+                    return Undecided();
 
                 var end = new Vector3(to[point], to[BodyPoints.Room + point], to[2 * BodyPoints.Room + point]);
 
-                // Behind a closed door every line of the target would have to be asked of the engine. The plugin's own
-                // twelve are; of the others an eighth on each tick, and those left out do not count as clear.
-                bool ask = point < BodyPoints.Plugin || ((point + points.Now) & 7) == 0;
-
-                if (Reaches(eye, end, ask, out int face))
+                if (Reaches(eye, end, out int face, out bool untold))
                 {
+                    if (untold)
+                        return Undecided();
+
                     clear = 1 + point + 128 * start + 256 * points.Now;
                     return PastSmoke(viewer, target, pair);
                 }
@@ -300,12 +296,20 @@ public sealed unsafe class SightField : IDisposable
 
     private Vector3 Start(int viewer, int start) => start == 0 ? eyes[viewer] : eyes[viewer] + leads[viewer];
 
-    // Whether the line arrives; when it does not, the face that stopped it (-1: not one of the map's).
-    private bool Reaches(Vector3 eye, Vector3 end, bool ask, out int face)
+    // Whether the line arrives; when it does not, the face that stopped it (-1: not one of the map's). Untold: the map
+    // lets it through, and the engine could not be asked about the thing it touches.
+    private bool Reaches(Vector3 eye, Vector3 end, out int face, out bool untold)
     {
         counts.Walks++;
+        untold = false;
         face = tree.Blocker(eye, end);
-        return face < 0 && (moving == null || !moving.Stop(eye, end, ask));
+        return face < 0 && (moving == null || !moving.Stop(eye, end, out untold));
+    }
+
+    private SightAnswer Undecided()
+    {
+        counts.Undecided++;
+        return SightAnswer.Undecided;
     }
 
     /// <summary>Frees the field's own memory (not the tree).</summary>

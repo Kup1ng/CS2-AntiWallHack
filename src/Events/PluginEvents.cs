@@ -278,6 +278,13 @@ public sealed partial class Plugin
             return false;
         }
 
+        if (visibility.TreeFault is { } fault)
+        {
+            visibility.UseTree(null);
+            sights.Refuse(fault);
+            return true;
+        }
+
         var previous = sights.Current;
         sights.Tick(Environment.TickCount64);
 

@@ -35,6 +35,7 @@ internal enum PerfSection
     GameTick,    // OnTick handler
     WorldUpdate, // OnWorldUpdate handler
     TreeSet,     // sight tree: taking in the tick's players, things and smokes (inside BeginFrame)
+    TreeAudit,   // sight tree: the live audit's line (inside Evaluate)
     Count
 }
 
@@ -63,6 +64,7 @@ internal enum PerfCounter
     Reverse,      // reverse directions entered (a live bot target checked as the viewer of the recipient, 1.0.5)
     TreeWalks,    // sight tree: lines walked through the tree
     TreeUndecided,// sight tree: pairs left undecided (shown)
+    TreeEngine,   // sight tree: lines asked of the engine (doors, props and the audit)
     Count
 }
 
@@ -78,8 +80,8 @@ internal static class Perf
 
     public static long StartFine() => Enabled && Fine ? Stopwatch.GetTimestamp() : 0;
 
-    private static readonly string[] SectionNames = ["cs2", "transmit", "gate", "begin", "snapshot", "scene", "weapons", "equipment", "evaluate", "check", "trace", "smoke", "prepare", "ignore", "hitent", "occluder", "ignscan", "ignloop", "addr", "smkcap", "smkwalk", "smkline", "hidden", "withhold", "ontick", "world", "tree_set"];
-    private static readonly string[] CounterNames = ["recipients", "frame_ticks", "players", "walked", "viewers", "queried", "held", "vis_blocked", "check_hidden", "filter_calls", "hidden_pairs", "withheld", "alloc_b", "ign_len", "hit_tests", "world_hits", "live_evals", "smk_lines", "smk_walks", "smk_vols", "reverse", "tree_walks", "tree_undecided"];
+    private static readonly string[] SectionNames = ["cs2", "transmit", "gate", "begin", "snapshot", "scene", "weapons", "equipment", "evaluate", "check", "trace", "smoke", "prepare", "ignore", "hitent", "occluder", "ignscan", "ignloop", "addr", "smkcap", "smkwalk", "smkline", "hidden", "withhold", "ontick", "world", "tree_set", "tree_audit"];
+    private static readonly string[] CounterNames = ["recipients", "frame_ticks", "players", "walked", "viewers", "queried", "held", "vis_blocked", "check_hidden", "filter_calls", "hidden_pairs", "withheld", "alloc_b", "ign_len", "hit_tests", "world_hits", "live_evals", "smk_lines", "smk_walks", "smk_vols", "reverse", "tree_walks", "tree_undecided", "tree_engine"];
     private static readonly PerfSection[] CalledSections = [PerfSection.Transmit, PerfSection.Check, PerfSection.Trace];
     private const long ReportSeconds = 5;
 
