@@ -39,6 +39,9 @@ internal sealed partial class PairVisibility
         }
     }
 
+    // Whether nobody has asked about this pair on this tick.
+    public bool Unasked(int viewer, int target) => values[viewer, target] == DirectVisibility.Unchecked;
+
     public bool NeedsQuery(int viewer, int target, int tick)
     {
         if (values[viewer, target] != DirectVisibility.Unchecked)

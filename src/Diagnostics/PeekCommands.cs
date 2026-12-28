@@ -11,7 +11,7 @@ public sealed partial class Plugin
 
     // Called after a pass's withholds and before awh_compare's reference runs, so the probe sees the filter's state
     // exactly as it was decided. The probe never throws (it turns itself off).
-    private void RunPeek(VisibilityMap map, int tick)
+    private void RunPeek(VisibilityMap? map, int tick)
     {
         if (peek != null && visibility != null)
             peek.Run(visibility, map, mapName, tick);

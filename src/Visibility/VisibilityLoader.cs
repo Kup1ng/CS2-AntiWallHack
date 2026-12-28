@@ -23,6 +23,9 @@ internal sealed class VisibilityLoader : IDisposable
     private string status = "waiting for map physics before VIS validation";
     public VisibilityMap? Current { get; private set; }
 
+    // False while the sight tree does the work: then a missing table is not worth a notice.
+    public bool Needed { get; set; } = true;
+
     public VisibilityLoader(string root, string mapsDirectory, Action<string> log, bool debug,
         Func<string, string, string, CancellationToken, Action<string>, VisibilityMap>? load = null)
     {
@@ -153,7 +156,7 @@ internal sealed class VisibilityLoader : IDisposable
                 status = "VIS unavailable: " + error.Message;
             }
         }
-        if (Current == null && map.Length != 0 && now >= nextNotice)
+        if (Needed && Current == null && map.Length != 0 && now >= nextNotice)
         {
             log($"[AntiWallHack] Checks disabled for {map}: {status}. Will resume automatically when VIS is ready.");
             nextNotice = now + 300000;

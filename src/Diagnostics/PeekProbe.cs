@@ -55,7 +55,7 @@ internal sealed partial class PeekProbe
     public int Budget => tracer.Budget;
 
     /// <summary>Runs once per pass, after TryGetHidden and the withholds. Never throws.</summary>
-    public void Run(PlayerVisibility visibility, VisibilityMap visMap, string mapName, int tick)
+    public void Run(PlayerVisibility visibility, VisibilityMap? visMap, string mapName, int tick)
     {
         if (failed)
             return;
@@ -72,7 +72,7 @@ internal sealed partial class PeekProbe
         }
     }
 
-    private void RunPass(PlayerVisibility visibility, VisibilityMap visMap, string mapName, int tick)
+    private void RunPass(PlayerVisibility visibility, VisibilityMap? visMap, string mapName, int tick)
     {
         if (tick != currentTick)
         {
@@ -105,7 +105,7 @@ internal sealed partial class PeekProbe
         tracer.Clear();
     }
 
-    private void Process(PlayerVisibility visibility, VisibilityMap visMap, PlayerSnapshot viewer, PlayerSnapshot target, int v, int t, int tick)
+    private void Process(PlayerVisibility visibility, VisibilityMap? visMap, PlayerSnapshot viewer, PlayerSnapshot target, int v, int t, int tick)
     {
         int i = v * 64 + t;
 
@@ -230,12 +230,17 @@ internal sealed partial class PeekProbe
         _ => PeekCause.Unchecked
     };
 
-    private PeekEvent Open(PlayerVisibility visibility, VisibilityMap visMap, PlayerSnapshot viewer, PlayerSnapshot target, int tick, int point)
+    private PeekEvent Open(PlayerVisibility visibility, VisibilityMap? visMap, PlayerSnapshot viewer, PlayerSnapshot target, int tick, int point)
     {
         var settings = visibility.PeekSettings;
         PeekReason reason;
 
-        if (visMap.Blocked(viewer.Cell, viewer.PeekCell, target.Cell))
+        if (visibility.PeekWalled(viewer.Slot, target.Slot) is { } walled)
+        {
+            // The sight tree decided: its own lines tell a wall from a smoke.
+            reason = walled ? PeekReason.Walls : PeekReason.Smoke;
+        }
+        else if (visMap != null && visMap.Blocked(viewer.Cell, viewer.PeekCell, target.Cell))
         {
             reason = PeekReason.Vis;
         }

@@ -32,6 +32,9 @@ internal sealed partial class PlayerVisibility
     /// <summary>awh_peek: the pair's verdict this tick (Unchecked, Hidden, Visible, Unknown or Held).</summary>
     internal DirectVisibility PeekValue(int viewer, int target) => pairs.Value(viewer, target);
 
+    /// <summary>awh_peek: with a sight tree, whether walls alone hide the target; null with the older check.</summary>
+    internal bool? PeekWalled(int viewer, int target) => treeSight?.Walled(viewer, target);
+
     /// <summary>awh_peek: the filter's settings (BoundsPadding, CornerPredictionSeconds).</summary>
     internal Config PeekSettings => settings;
 

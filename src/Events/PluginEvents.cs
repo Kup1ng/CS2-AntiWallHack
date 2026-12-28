@@ -55,8 +55,8 @@ public sealed partial class Plugin
 
     private HookResult OnHeDetonate(EventHegrenadeDetonate e)
     {
-        // Release 1.0.5 records a detonation only while the filter runs (not faulted, enabled, VIS loaded).
-        if (faulted || !config.Enabled || maps?.Current == null || visibility == null)
+        // Release 1.0.5 records a detonation only while the filter runs (not faulted, enabled, VIS or sight tree loaded).
+        if (faulted || !config.Enabled || !Ready || visibility == null)
             return HookResult.Continue;
 
         // Read once (in upstream's argument order) so the awh_compare reference gets exactly the real one's values.
@@ -129,7 +129,7 @@ public sealed partial class Plugin
         mapUnloading = true;
         physicsReady = false;
         mapName = "";
-        maps?.ChangeMap("");
+        ChangeMap("");
     }
 
     private HookResult OnServerSpawn(EventServerSpawn e)
@@ -139,13 +139,16 @@ public sealed partial class Plugin
         return HookResult.Continue;
     }
 
+    // The filter has something to work with: the map's VIS table, its sight tree, or both.
+    private bool Ready => maps?.Current != null || sights?.Current != null;
+
     private void SetMap(string name, string addon)
     {
         // The newer 1.0.5 build: while a VIS map is loaded, a name resolves against the current identity (ResolveRuntime),
         // and one that resolves to nothing only resets the filter and keeps the loaded map.
-        string identity = maps?.Current != null ? MapIdentity.ResolveRuntime(mapName, name, addon) : MapIdentity.Resolve(name, addon == "0" ? "" : addon);
+        string identity = Ready ? MapIdentity.ResolveRuntime(mapName, name, addon) : MapIdentity.Resolve(name, addon == "0" ? "" : addon);
 
-        if (identity.Length == 0 && maps?.Current != null)
+        if (identity.Length == 0 && Ready)
         {
             ResetFilter();
             return;
@@ -160,13 +163,22 @@ public sealed partial class Plugin
         }
         mapName = identity;
         physicsReady = false;
-        maps?.ChangeMap(identity);
+        ChangeMap(identity);
         ResetFilter();
 
         if (config.Enabled)
         {
             maps?.Tick(false, Environment.TickCount64);
+            sights?.Tick(Environment.TickCount64);
         }
+    }
+
+    // Both loaders go to the new map together. The filter lets go of the old tree first: the loader frees its memory.
+    private void ChangeMap(string identity)
+    {
+        visibility?.UseTree(null);
+        sights?.ChangeMap(identity);
+        maps?.ChangeMap(identity);
     }
 
     // Release 1.0.5: a map named by the engine, resolved against the game files (stock map or workshop id hint).
@@ -187,7 +199,7 @@ public sealed partial class Plugin
 
         string map = Core.Engine.GlobalVars.MapName.ToString();
         string workshopId = Core.Engine.WorkshopId;
-        string resolved = maps?.Current != null ? ResolveRuntime(mapName, map, map.StartsWith("workshop/", StringComparison.Ordinal) ? "" : workshopId) : MapIdentity.ResolveEngineMap(Core.GameFilesDirectory, map, workshopId);
+        string resolved = Ready ? ResolveRuntime(mapName, map, map.StartsWith("workshop/", StringComparison.Ordinal) ? "" : workshopId) : MapIdentity.ResolveEngineMap(Core.GameFilesDirectory, map, workshopId);
 
         if (config.Debug)
         {
@@ -248,12 +260,34 @@ public sealed partial class Plugin
         // components are not a reliable readiness signal in the managed entity cache.
         // Poll and publish here even when an empty server is hibernating.
         var previous = maps.Current;
+        maps.Needed = sights?.Current == null;
         maps.Tick(physicsReady, Environment.TickCount64);
 
-        if (!ReferenceEquals(previous, maps.Current))
+        if (UpdateTree() || !ReferenceEquals(previous, maps.Current))
         {
             ResetFilter();
         }
+    }
+
+    // Gives the filter a tree that has just been loaded, and takes away one the live audit has found wrong. This is the
+    // only place where the filter changes its way while a map runs, always on the game thread and between two passes.
+    private bool UpdateTree()
+    {
+        if (sights == null || visibility == null)
+        {
+            return false;
+        }
+
+        var previous = sights.Current;
+        sights.Tick(Environment.TickCount64);
+
+        if (ReferenceEquals(previous, sights.Current))
+        {
+            return false;
+        }
+
+        visibility.UseTree(sights.Current);
+        return true;
     }
 
     private void OnGameTick()
