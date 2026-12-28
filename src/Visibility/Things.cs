@@ -127,7 +127,7 @@ internal sealed class Things : IDisposable
 
     private void Follow(CEntityInstance entity, int tick)
     {
-        if (!entity.IsValid || known.ContainsKey(entity.Address) || !LineOfSight.PeekOccludes(entity))
+        if (!entity.IsValid || known.ContainsKey(entity.Address) || !EngineLines.Hides(entity))
             return;
 
         var model = (CBaseModelEntity)entity;
@@ -136,7 +136,8 @@ internal sealed class Things : IDisposable
             return;
 
         var thing = new Thing { Entity = entity, Collision = collision, Node = node, Address = entity.Address, Scale = node.AbsScale };
-        thing.Model = model.GetSkeletonInstance()?.ModelState;
+        // Without a skeleton SwiftlyS2 gives an object at address 0, and reading that ends the server.
+        thing.Model = model.GetSkeletonInstance() is { } skeleton && skeleton.Address != 0 ? skeleton.ModelState : null;
         thing.Looks = Look(thing);
         thing.Shape = ShapeOf(model, thing);
         known[thing.Address] = thing;
@@ -189,7 +190,7 @@ internal sealed class Things : IDisposable
         QAngle angles = thing.Node.AbsRotation;
         var turn = new Vector3(angles.Pitch, angles.Yaw, angles.Roll);
         Vector3 mins = Plain(thing.Collision.Mins), maxs = Plain(thing.Collision.Maxs);
-        bool solid = thing.Collision.SolidType != SolidType_t.SOLID_NONE && (thing.Collision.SolidFlags & (NotSolid | Trigger)) == 0;
+        bool solid = EngineLines.Hides(thing.Entity) && thing.Collision.SolidType != SolidType_t.SOLID_NONE && (thing.Collision.SolidFlags & (NotSolid | Trigger)) == 0;
 
         if (origin == thing.Origin && turn == thing.Turn && mins == thing.Mins && maxs == thing.Maxs && solid == thing.Solid)
         {

@@ -22,7 +22,8 @@ internal enum EngineAnswer
 
 /// <summary>
 /// The engine's own line of sight between two players, by the rule of the older check (LineOfSight): the same mask, the
-/// same filter, and nothing the two carry. Used for lines that touch a door or a prop, and by the live audit.
+/// same filter, and nothing the two carry; but it goes through what nobody can see (<see cref="Hides"/>). Used for lines
+/// that touch a door or a prop, and by the live audit.
 /// </summary>
 internal sealed class EngineLines
 {
@@ -36,7 +37,7 @@ internal sealed class EngineLines
     {
         InteractWith = MaskTrace.Solid,
         InteractExclude = MaskTrace.Player | MaskTrace.Hitbox | MaskTrace.Trigger | MaskTrace.PlayerClip | MaskTrace.NpcClip | MaskTrace.Window | MaskTrace.CarriedObject | MaskTrace.CarriedWeapon,
-        ShouldHitEntity = LineOfSight.PeekOccludes
+        ShouldHitEntity = Hides
     };
 
     /// <summary>Lines asked since <see cref="BeginTick"/>.</summary>
@@ -58,6 +59,18 @@ internal sealed class EngineLines
         ignored = trace!.Value.EntitiesToIgnore;
         owners = trace.Value.OwnersToIgnore;
     }
+
+    /// <summary>
+    /// Whether a player can stand hidden behind this. Clip brushes, marks for the bots and the area of a button stop the
+    /// engine's line and the older check's, yet a player looks right through them.
+    /// </summary>
+    public static bool Hides(CEntityInstance entity) => LineOfSight.PeekOccludes(entity)
+        && entity is not (CFuncVPhysicsClip or CFuncInteractionLayerClip or CMarkupVolume or CFuncNavBlocker or CFuncNavObstruction or CBaseButton or CBaseTrigger or CTriggerBrush)
+        && entity is not CBaseModelEntity { RenderMode: RenderMode_t.kRenderNone }
+        && (entity is not CBaseEntity any || (any.Effects & NoDraw) == 0);
+
+    // EF_NODRAW: the entity is there and is not drawn.
+    private const uint NoDraw = 32;
 
     /// <summary>Starts a tick.</summary>
     public void BeginTick()
@@ -92,7 +105,7 @@ internal sealed class EngineLines
 
         By = entity;
 
-        if (!LineOfSight.PeekOccludes(entity))
+        if (!Hides(entity))
             return EngineAnswer.Unsure;
 
         nint address = entity.Address;
