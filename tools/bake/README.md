@@ -29,7 +29,7 @@ done 1 1 1 1                        ok, kept, skipped, failed
 
 The exit code is 0 when the run came to its end, whatever became of the maps, and 64 when it was called wrongly. A tree is
 written as `<map>.awsight.part` and gets its name when it is whole, so a server may be running meanwhile: it takes the new
-file at its next map start, or within seconds when it had none. The largest map of CS2 today (rush_001) takes about 2.1 GB of
+file at its next map start, or within seconds when it had none. The largest map of CS2 today (rush_001) takes about 2.3 GB of
 memory for a moment and gives a file of 335 MB; de_mirage gives 9 MB. The machine of a hoster can read the wanted memory and
 the output folder's name in `bake.json`.
 

@@ -1,38 +1,39 @@
 # The sight test for 32 players
 
-A design with a working prototype ([`tools/thirty-two`](../tools/thirty-two)) and its measurements. **Nothing of it is in the
-plugin yet**: `src/` is unchanged. This page says what was built, how fast and how right it is, what is still unknown, and
-the steps that would bring it into the plugin.
+How the plugin finds out who sees whom when a map has a sight tree: what was built, how fast and how right it is, and what is
+still unknown. The code is in [`src/Sight`](../src/Sight/README.md), the tools that measured it without a game in
+[`tools/thirty-two`](../tools/thirty-two), the tool that makes the trees in [`tools/bake`](../tools/bake). "The older check" is
+the way of 1.0.5: a VIS table and the engine's traces. It is unchanged and runs where a map has no tree.
 
 ## The goal
 
 Up to 32 living players, 16 against 16 and as far as possible all against all, on one core of a server processor (the test
-server has an Intel Xeon Gold 6144, 3.5 GHz):
+server has an older Intel Xeon, 3.5 GHz):
 
 - at most 2 ms of the game's thread per tick on average, 4 ms on a bad tick;
 - no ray ceiling that leaves players unfiltered in ordinary play;
-- nobody sent later than today's plugin sends them, and nobody withheld who is in sight.
+- nobody sent later than the older check sends them, and nobody withheld who is in sight.
 
 In doubt a player is shown. A difference from today's answers is allowed in one direction only: showing earlier.
 
 ### The short answer
 
-| | 16 v 16 (512 pairs) | 32, all v all (992 pairs) |
+Measured in the game on a server with a Xeon of this kind, bots in a fight with machine guns and smokes, the whole plugin:
+
+| | Sight tree | Older check |
 |---|---|---|
-| Average at most 2 ms on the Xeon | likely on five of the six maps measured; de_cache at the edge or over it (1.8 to 2.6 ms) | at the edge on mirage, dust2 and nuke (1.5 to 2.2 ms); **over it** on inferno, ancient and cache (2 to 4 ms) |
-| Bad tick at most 4 ms | likely, the first tick of a round aside | likely on the light maps, not on the heavy ones |
-| No ceiling in ordinary play | yes | yes |
-| Never later than today | yes, in 3 made sessions | yes, in 15 made sessions |
-| Nobody withheld who is in sight | almost: slits only, 30 ticks where today has 936 | almost: 112 ticks where today has 6,533 |
+| Average with 28 to 30 players | 0.8 to 1.4 ms | 9.9 to 13.7 ms |
+| Worst tick in 20 s with 28 to 30 players | 1.6 to 5.1 ms ([what is in it](#the-single-slow-ticks)) | 15 to 25 ms |
+| Ticks a second, slowest five seconds | 64 | 40 to 58 |
+| In sight but withheld because of walls | 1 tick in 1.1 million withheld ones with smokes about, 0 in 3.6 million without | 38 ticks in one run of 24 s |
+| Sent later than the real sight opened | 0 of 563 measured reveals without smokes | 4 of 133 |
 
-The times contain the plugin's own work around the test. "Likely" because they come from another processor: nothing of this
-has run on the Xeon. With several live smokes on a heavy map 16 against 16 goes over 2 ms as well (see [Smoke](#smoke)). The
-real machine decides; what to measure there takes minutes and is listed [below](#what-the-real-machine-must-show).
+Not measured: 32 living players (the maps have room for 15 a side), all against all in the game, and people instead of bots.
 
-## Where today's time goes
+## Where the older check's time goes
 
-Today every pair that the VIS table does not settle costs up to 12 engine traces, 24 when the viewer moves. On the test server one
-trace took 2.4 to 4.0 us. Replaying made sessions of 32 players through today's rule gives:
+There every pair that the VIS table does not settle costs up to 12 engine traces, 24 when the viewer moves. On the test server one
+trace took 2.4 to 4.0 us. Replaying made sessions of 32 players through its rule gives:
 
 | | Engine lines a tick, average | Most | Time at 2.4 to 4.0 us a line |
 |---|---|---|---|
@@ -49,8 +50,10 @@ trace is not safe there.
 ### 1. A ray caster of our own over the map's own collision
 
 The geometry is the `world_physics` part of the map's `.vpk`: the hulls and meshes the game itself collides with, read by the
-same VisBaker code (MIT) that bakes the VIS tables, with the same rule for what stops sight: what the file marks as anything
-but plain solid (glass, clip brushes, ladders, the sky, what bullets pass) hides nobody.
+same VisBaker code (MIT) that bakes the VIS tables, with the same rule for what stops sight: only shapes of the collision
+group `Default` that name no interaction. Glass, clip brushes, ladders, the sky, sound blockers and what bullets pass name one,
+and bushes are in another group: none of them hides anybody. (The engine's trace does stop at some of these, so the older
+check withholds players behind the edge of a sky brush.)
 
 - `SightTree` is an eight-wide box tree in native memory. Four faces are tested at once, boxes are widened by 1/32 unit, and
   the test is watertight where faces meet, so there is no crack that lets a line through.
@@ -61,7 +64,11 @@ but plain solid (glass, clip brushes, ladders, the sky, what bullets pass) hides
 ### 2. Every pair on every tick, and nothing proven in advance
 
 No answer is carried from one tick to the next. **Hidden** means: on this very tick, at this tick's positions, a wall stopped
-every single line. That is why no reveal can come late because of a cache, a bound on speed or a pair that waited its turn.
+every single line. That is why no reveal can come late because of a cache, a bound on speed or a pair that waited its turn. This
+is about the server's clock: a reveal still travels to the player, and a player with a slow connection sees the past. The points
+further along (below) and the padding are what covers that way.
+
+The grace time only puts off the hiding: a pair in sight is asked again on the next tick like any other.
 
 What is carried over is only a hint about where to look first:
 
@@ -73,11 +80,14 @@ What is carried over is only a hint about where to look first:
 - A pair that nothing is known about starts with the walls of the pair before it when both players of both pairs stand
   within 400 units: a team starts a round side by side.
 
-### 3. More points than today
+### 3. More points
 
-Lines go from the eye, and from where the eye will be (`CornerPrediction.Lead`, unchanged), to:
+Lines go from the eye, from where the eye will be (`CornerPrediction.Lead`, unchanged), and for some viewers from a third
+place: standing height for one who is ducked, and a tenth of a second further along for one whose connection needs more than
+50 ms for a round trip. The third place stands in for the longer lead that the older check gives to every human viewer. They go
+to:
 
-- the plugin's own 12 points, in the same places. So whatever today's lines show, these show;
+- the older check's own 12 points, in the same places. So whatever its lines show, these show;
 - 4 padded corners at half height;
 - 32 points on the real hull. The cloud turns every tick: 512 places in 16 ticks;
 - the same cloud where the target itself will soon be, when it moves.
@@ -86,22 +96,26 @@ That is 48 points for a target at rest and 80 for one that moves.
 
 ### 4. What moves
 
-Doors, breakable things, moving brushes and props are not in the static geometry. `MovingWalls` keeps their boxes and tests
-eight at a time. Only a line that the map leaves clear **and** that touches such a box is worth an engine trace. At most 128
-are asked in a tick, and past that the player is shown. Things narrower than 32 units in two directions are left out: what
-only a bottle hides is shown.
+Doors, breakable things, moving brushes and props are not in the static geometry. `Things` keeps a list of them by the
+engine's events for new and removed entities, reads a box anew on every tick only while it moves, and looks at the others in
+turn. `MovingWalls` tests a line against eight boxes at a time. Only a line that the map leaves clear **and** that touches such
+a box is worth an engine trace, and the engine has the last word, so a box in a wrong place costs time but hides nobody. At
+most 128 are asked in a tick; a target behind a door that was not asked about is shown. A box the engine lets 40 lines through
+without stopping any is left out for half a minute. Things narrower than 32 units in two directions are left out: what only a
+bottle hides is shown.
 
 ### 5. An allowance instead of a cliff
 
 A tick may walk the tree 3,000 times (ordinary ticks of 32 players take 330 to 1,150 on average, at most 2,400). Only when
 everybody is put somewhere else at once, as a round starts, does it run out. The pairs that did not get their turn are
-**undecided**, which is treated as in sight, grace time included. The walls found so far are kept, so the next ticks finish it.
+**undecided**, which is treated as in sight. The walls found so far are kept, so the next ticks finish it.
 
 ### 6. Trees as files
 
 Reading and building takes seconds and up to 2 GB for a moment (de_inferno), which a game server must not do. So a tree is
-baked once per map file, beside the VIS table (`.awsight`), and mapped into memory read-only. All servers of a machine that
-open the same file (mounted from the host, not copied into each container) share its pages.
+baked once per map file (`.awsight`) by a tool of its own and mapped into memory read-only. All servers of a machine that
+open the same file (mounted from the host, not copied into each container) share its pages. On the server all 22 maps of the
+game took 73 s with four cores, 2.3 GB of memory at most and 1.7 GB of files.
 
 | Map | Faces | File | Checking and mapping |
 |---|---|---|---|
@@ -112,12 +126,20 @@ open the same file (mounted from the host, not copied into each container) share
 | de_cache | 938,678 | 113.1 MB | 0.73 s |
 | de_inferno | 1,877,421 | 234.7 MB | 1.79 s |
 
-Hashing the map's `.vpk` takes 2 to 5 s more here. Both belong on the loader's own thread, where `VisibilityLoader` already
-does the same for the VIS table.
+Hashing the map's `.vpk` takes 2 to 5 s more here. Both happen on the loader's own thread, and so does compiling the code. The
+change to the new tree, and back, happens on the game's thread between two ticks.
+
+### 7. An audit while people play
+
+On every tick one line that the tree says is stopped is asked of the engine too, of another viewer each time. If the engine
+lets it through, that is logged once for each place; after more than 4 plus one in 200 the map goes back to the older check,
+with a line in the log. If the engine says that the line starts inside something solid, the viewer sees everybody for a second.
 
 ## Speed
 
-One thread, .NET 10 in a Linux container held to one processor of a Ryzen 7 9800X3D. Made players over the map's navigation
+### Without a game
+
+The test alone, before it moved into the plugin. One thread, .NET 10 in a Linux container held to one processor of a Ryzen 7 9800X3D. Made players over the map's navigation
 mesh at 64 ticks a second for a minute, least of three passes for each tick. Other work ran on the PC; the same code gave
 averages up to 30 % apart from one run to the next.
 
@@ -145,42 +167,40 @@ Measured with an earlier state of the same code: 48 shut doors cost 5 to 40 % mo
 64) up to 30 % more on mirage and nothing that can be told from noise on inferno and cache, and a processor without AVX-512 5
 to 30 % more. AVX-512 is used for a few instructions only, never with 512-bit registers, so it does not lower the clock.
 
-### On the Xeon
+### In the game
 
-The prototype has **not** run there. Published single-thread scores put this PC 1.8 times ahead. The Xeon has a quarter of the
-third-level cache and slower memory, so 2.5 is taken as likely and 4 as bad. "Likely" below runs from the warm to the cold
-average times 2.5; "bad" is the cold one times 4.
+A server (Xeon, 3.5 GHz), CS2 with SwiftlyS2 1.5.8 in a container with four cores, no network, bots 15 a side at most.
+Everybody has a machine gun and endless ammunition, a smoke goes off about every two seconds, and every bot is a viewer. Twenty
+seconds for each count, the two ways at the same time on cores of their own. Milliseconds a tick, average / worst (`awh_perf`):
 
-The plugin's own work around the test (snapshots, lists, withholding) comes on top. Carried on from measurements on the test
-server with 10 players it would be about 0.5 ms for 16 v 16 and 0.85 ms for all v all. That too is an estimate, and a part of
-it can be saved (step 9).
+| Bots | de_dust2, sight tree | de_dust2, older check | de_inferno, sight tree | de_inferno, older check |
+|---|---|---|---|---|
+| 10 | 0.2 / 0.8 | 1.7 / 6.7 | 0.5 / 3.9 | 2.7 / 5.7 |
+| 20 | 0.7 / 1.6 | 2.3 / 7.9 | 0.5 / 3.0 | 7.6 / 16.3 |
+| 24 | 1.2 / 1.9 | 5.4 / 11.6 | 0.9 / 1.6 | 9.5 / 16.8 |
+| 28 | 1.0 / 1.6 | 9.9 / 17.5 | 1.3 / 2.3 | 13.7 / 21.7 |
+| 30 | 1.2 / 2.5 | 10.6 / 15.1 | 1.4 / 5.1 | 12.5 / 25.3 |
 
-| Average, ms | 16 v 16: the test | with the plugin's work | bad | All v all: the test | with the plugin's work | bad |
-|---|---|---|---|---|---|---|
-| de_mirage | 0.3 to 0.8 | **0.8 to 1.3** | 1.7 | 0.6 to 1.3 | **1.5 to 2.2** | 3.0 |
-| de_inferno | 0.4 to 1.1 | **0.9 to 1.6** | 2.2 | 0.9 to 2.2 | **1.8 to 3.1** | 4.4 |
-| de_ancient | 0.7 to 1.1 | **1.2 to 1.6** | 2.3 | 1.7 to 3.4 | **2.5 to 4.2** | 6.2 |
-| de_cache | 1.3 to 2.1 | **1.8 to 2.6** | 3.8 | 2.3 to 3.5 | **3.2 to 4.3** | 6.4 |
+Three builds were measured with 30 bots. The table is the first of them; the second had 0.8 / 4.1 on de_dust2 and 1.1 / 4.5 on
+de_inferno, the last, which is this code, 1.1 / 4.1 and 1.3 / 3.6. So the average stays well below 2 ms, and a worst tick of
+at most 4 ms is **not** reached every time. The whole main thread, game included,
+took 5.8 and 6.8 ms a tick with the sight tree and 14.7 and 15.4 with the older check, which is all there is of a tick.
 
-(dust2 and nuke are like mirage when warm; the last code was not run cold on them.)
+With 30 players on de_inferno the 1.4 ms are: 0.26 for reading the players out of the game (0.1 of it smokes), 1.06 for all
+pairs, 0.06 for the lists of what to withhold. The tree is walked 208 times on average; the pairs' remembered walls do the
+rest. One to twenty engine lines are asked, against 2,000 to 2,600. The plugin allocates about 2 KB a tick instead of 1.2 to 1.4
+MB, so .NET collected memory 3 to 5 times in six minutes instead of about 1,900 times.
 
-How sure: the number of walks and passes is exact for these sessions, the factor is a guess between about 1.8 and 4. For 16 v
-16 on de_cache the 99th percentile would be 2.5 to 4.1 ms. A round's first tick would take 1 to 4 ms for 16 v 16 and 2 to 5
-ms for all v all, on top of the plugin's work (one cold pass on inferno took 6.4 ms even here). For 16 v 16 it falls into the
-freeze time.
+#### The single slow ticks
 
-**Not known**: what the core's second thread costs when the game uses it. A test with a busy neighbour showed no difference
-here, but this PC's containers run in a virtual machine that does not promise which two processors share a core, so that test
-says nothing.
-
-If de_cache or all against all turns out too slow, these are left, in this order:
-
-1. save on the plugin's own work (step 9): an estimated 0.1 ms for 16 v 16 and up to 0.45 ms for all v all;
-2. leave out solids narrower than 24 units in two directions (`least=24`): 30 % faster and 40 % smaller, hides 1.3 (cache) to
-   2.4 (inferno) points less, shows nobody later;
-3. half of the pairs on a second thread, where the machine has one to spare. Nothing is shared between pairs but the counters
-   and the hint of the pair before;
-4. fewer points in the turning cloud: 16 in place of 32 is 20 % faster and misses twice as much, still far less than today.
+- A memory collection of .NET takes 1 to 3 ms and can fall into the plugin's part of a tick. One is in the 5.1 ms.
+- The first smoke of a server's life costs up to 1.5 ms once.
+- On six of seven servers one tick of the first minute spent 2.7 to 3.5 ms in a handful of engine lines, and that did not come
+  again. It looks like something that happens once, but what it is was not found; compiling SwiftlyS2's methods ahead did not
+  take it away.
+- The first tick with living players takes about 10 ms (20 before the warm-up followed the plugin's calls into SwiftlyS2).
+- One tick of 4.3 ms on de_dust2 had neither a collection nor a slow engine line in it. **Its cause is not known.** It was
+  outside the measured 20 seconds, with the second build. The next slowest tick of that kind took 3.2 ms.
 
 ## Is it right
 
@@ -196,7 +216,7 @@ If de_cache or all against all turns out too slow, these are left, in this order
 
 435 lines passed within a hundredth of a unit of an edge, where either answer is right. They are not counted.
 
-**Against today's plugin and the truth.** The same session goes through today's rule (its table, its lines, its grace time; the
+**Against the older check and the truth, with made players.** The same session goes through the older rule (its table, its lines, its grace time; the
 engine's trace replaced by the tree, and **without** its ceiling of 4,096, so better than it really is) and through the new
 one. The truth is 260 points on the real hull, seen from the real eye.
 
@@ -219,9 +239,34 @@ Two mistakes were found by these tools and mended: a remembered wall stopped one
 through, along an edge (now the 1/64 unit, with a test of lines along the edges of walls, about 40,000 times 128 of them); and undecided pairs first got no grace
 time.
 
-**What this does not prove.** The walkers are made, not recorded from people. The geometry is the file's, not the running
-engine's. The fork's peek probe did not blame this geometry for a single wrong hide over about 11 million traces per map on
-the real engine, but that was through the VIS tables, not line by line. Step 5 below closes that gap.
+**Against the engine, in the game.** Random lines between places where players can stand, 100,000 a map (`awh_sight lines`):
+
+| Map | Both stop it | Both let it through | Only the tree stops it | Only the engine: a thing | Only the engine: the map | Started inside something |
+|---|---|---|---|---|---|---|
+| de_dust2 | 71,435 | 4,477 | 0 (4 with other lines) | 6 | 146 | 23,936 |
+| de_nuke | 82,509 | 3,874 | 2 | 11 | 943 | 12,661 |
+| de_train | 94,336 | 2,793 | 1 | 149 | 308 | 2,413 |
+| de_inferno | 95,163 | 3,071 | 0 | 11 | 717 | 1,038 |
+
+All seven lines that only the tree stops pass within 0.06 units of the edge of a face, six of them within 0.02: rounding,
+either answer is right. Of the lines that only the engine stops by the map 160 were looked up in the map files: all but one
+end at the sky, clip brushes for grenades and players, sound blockers, bushes, or what bullets pass. That one ends at a plain
+wall and was not followed up.
+
+**Withheld players against the engine's real line of sight** (`awh_peek`, 35 points on the unpadded body), without smokes, 24
+seconds for each count from 10 to 30 bots and a longer run with 28 to 30: on de_dust2, de_inferno and de_nuke no player in sight
+was withheld in 3.6 million withheld ticks, and all 563 reveals that could be measured came before the real sight opened. The
+older check on de_dust2 withheld five players in sight with 30 bots, for up to 16 ticks, and sent 4 of 133 late. In a fight with
+smokes (24 bots, 48 seconds a map, 1.1 million withheld ticks on three maps) there was one hide by walls that was wrong: one
+tick, one corner of the feet, 2,666 units away. Hides by smoke are not counted, since the truth does not know smoke.
+
+**The two ways on the same tick** (`awh_compare`, de_nuke, de_train, de_inferno, 5.7 million pairs): three times the older way saw
+somebody whom the tree hid by walls, for one tick each. The one that was followed up passes 0.007 units from an edge. The tree hides
+1 to 2 % fewer pairs, because it tries more points and does not take the sky for a wall. Without a tree, or with `SightTree` off,
+the plugin does exactly what it did: no difference in 2,078 ticks with 20 bots and smokes.
+
+**What this does not prove.** Bots do not peek like people and have no latency. The third place to look from was tested for
+ducked bots only; the one for slow connections has unit tests and nothing else.
 
 ## Smoke
 
@@ -241,64 +286,40 @@ Smokes that stand for the whole round, in the middle of the players (averages, m
 | de_cache, 16 v 16 | 515 | 716 | 961 |
 | de_cache, all v all | 928 | 1,243 | 1,668 |
 
-Most of it is `Prepare`, 40 to 60 us for every smoke, done anew on each tick. **Not in the numbers:** copying each smoke's 512 KB out of the
-game, about 0.2 ms a smoke on the test server. Four smokes on de_cache, 16 v 16, would so come to about 3 ms or more, over the goal. The
-way out, not built: read a smoke only on ticks when a clear line crosses its box, and prepare it again only when its bytes
-changed. The smokes here are made up; their shape follows the notes in the code, not a recording.
+Most of that was `Prepare`, 40 to 60 us for every smoke, done anew on each tick, and copying each smoke's 512 KB out of the
+game came on top, about 0.2 ms a smoke. The plugin now does both only when it must (`SmokeManager.Copies.cs`):
 
-## What the real machine must show
+- **only while the smoke matters**: a line that no wall stops runs from a living player to an opponent through it. In the
+  fights above that was true for no more than 4 of up to 30 smokes at a time;
+- **only when the smoke changed**: the game writes the cells of a smoke 2 to 27 times a second, and its small header changes with
+  every write. In 60 seconds of watching, bullets and grenades included, no cell changed without it. So the header is read on
+  every tick, and the copy serves until it changes;
+- **at most four in a tick**, those that waited longest. A smoke without a right copy hides nobody on that tick;
+- the bytes become cells eight at a time (`SmokeCells`), without the step in between.
 
-Each of these takes minutes on an empty server.
+## Still to be shown
 
-1. **The factor.** `thirty-two bench` in a container on the core the game would use, with the trees from `bake`; once with the
-   core's other thread idle and once busy. Ten minutes, no game needed. It replaces every "likely" above.
-2. **The geometry against the engine.** Random lines between places players can stand, 100,000 per map, through the tree and
-   through the engine's trace. Lines the tree stops and the engine lets through must be explained one by one.
-3. **The whole plugin** with 10, 20 and 32 bots (`awh_perf`): time in the transmit call on average, at the 99th percentile and
-   at worst; engine lines asked for doors; undecided pairs; the first tick of a round.
-4. **`awh_peek`** at the same time in a separate run: `false_hidden` must be 0 or explained, margins no worse than before.
-5. **Smokes**: four and eight at once in the middle of the bots.
-6. **Memory**: that a second server on the same machine shares the tree.
-7. People, and not only bots, for half an hour. Bots do not peek like people, and have no latency.
+1. **People**, and not only bots, for half an hour, with `awh_peek` on and off.
+2. **32 living players** on a map with room for them.
+3. **Memory**: that a second server on the same machine shares the tree. The file is mapped shared and read-only, so it should.
+4. **The way back** to the older check when the audit finds a tree wrong: unit tests only. In the game the engine never disagreed
+   in the 50,000 audited lines that the logs count.
 
 ## Risks
 
 | Risk | What happens |
 |---|---|
-| A CS2 update changes a map | The tree carries the size and hash of the `.vpk` it was made from, as the VIS table does. A file that does not match is refused, with a line in the log. Then today's path runs while at most about 12 players live, and above that nobody is hidden on that map, until a new tree is there. |
+| A CS2 update changes a map | The tree carries the size and hash of the `.vpk` it was made from, as the VIS table does. A file that does not match is refused, with a line in the log. Then the older check runs until a new tree is there. From about 20 players on that is too slow for one core, so the line in the log is worth an alarm. |
 | An update changes the format of `world_physics` | The bake stops with an error and writes nothing. |
-| An update changes what stops sight, not the file | Only the audit notices: a few random lines per tick that the tree calls stopped are asked of the engine too. After a few that the engine calls clear, the tree is off for that map, with a line in the log. **To be built with step 5.** |
+| An update changes what stops sight, not the file | Only the audit notices (above), and takes the tree out of use. |
 | A damaged or cut file | Refused: a checksum over everything, and every link in the tree is checked to lead onwards and stay inside. |
 | A mapped file is changed in place | The server would crash. So a tree is only ever replaced by renaming a new file over it. Where that cannot be promised, read it into the server's own memory and pay for a copy per server. |
 | Little memory | The kernel may drop mapped pages, and reading one back costs a slow tick. Load all pages at map start and watch the worst tick. |
-| The eye inside a solid | The engine answers "started in solid", which shows. The tree sees out of that solid, but a second wall behind it can stop the line. The plugin's one trace per viewer for its lead tells (`StartInSolid`): keep it, for viewers at rest too, and show everybody when it says so (32 traces, about 0.1 ms). |
-| A workshop map without a tree | As with a changed map: today's path or nobody hidden. |
-| A thing that grew after its box was read | Boxes are read every tick. |
-| First ticks before the code is compiled | The loader's thread plays a few hundred ticks with made players before the tree is switched on. |
+| The eye inside a solid | The engine answers "started in solid", which shows. The tree sees out of that solid, but a second wall behind it can stop the line. The audit's line tells (`StartInSolid`), and then this viewer sees everybody for a second. It comes to each viewer about twice a second, so up to half a second can pass. |
+| A workshop map without a tree | As with a changed map: the older check, or nobody hidden without a VIS table either. |
+| A thing that grew after its box was read | Every box is read again within about a second, one that moves on every tick. |
+| First ticks before the code is compiled | The loader's thread plays a few hundred ticks with made players and compiles what the plugin calls in SwiftlyS2, before the tree is switched on. |
 | A round's first tick | Bounded by the allowance of 3,000 walks; who is undecided is shown. |
-
-## Steps to build it
-
-1. **Bake** (`tools/`): `thirty-two bake` beside the VIS bake, one `.awsight` per map, made from the same `.vpk` as its
-   `.awvis`. The six maps here are 490 MB together. Baking on the host itself, outside the game, takes seconds and up to 2 GB a
-   map; then a new map file needs no new release.
-2. **Move `Sight/` into `src/Sight/`.** It references `CornerPrediction`, `VisibilityRules` and `SmokeOcclusion` only.
-3. **Load**: `VisibilityLoader` opens the tree on its worker thread after the VIS table, warms the code, and hands both over
-   together. `MapIdentity` already has the size and hash.
-4. **Ask**: `PlayerVisibility.BeginFrame` calls `SightField.BeginTick` and `Set` for each living player, with
-   `CornerPrediction.Compensate` for people's latency (the prototype has one lead for all). `EvaluateViewer` calls
-   `Look(viewer, target)` where it calls `LineOfSight.Check` today: `Clear` and `Undecided` become visible, `Stopped` hidden.
-   `PairVisibility` and the grace time stay as they are. The pair is asked every tick, and the VIS table is no longer needed.
-5. **Moving things and the audit**: fill `MovingWalls` each tick from the entities that pass `IsOccluder` and are solid; its
-   `Stops` is today's `TraceShapeLine`. The audit from the table above.
-6. **Smoke**: `SmokeWalls` over the captured volumes, with fewer copies as said above.
-7. **Fall back**: a setting `SightTree` (`auto`, `off`). `off`, or no valid tree, is exactly today's path.
-8. **Compare**: `awh_compare` with today's path as the reference. A pair that is hidden now and was visible before is a
-   mistake; the other way round is allowed and counted.
-9. **Around it**: arrays by slot in place of dictionaries and lists in `BeginFrame`, and no allocation per tick (about 0.6 MB
-   with 10 players today).
-
-Steps 1 to 5 and 7 are one release; 6 and 9 can follow it.
 
 ## Tried and dropped
 

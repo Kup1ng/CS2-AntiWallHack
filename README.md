@@ -52,7 +52,7 @@ AntiWallHack aims to reduce the enemy information available to wallhacks. When a
 
 ## Features
 
-- **Checks solid cover** using the game's line-tracing API.
+- **Checks solid cover** with a ray caster of its own over the map's collision geometry, or with the game's line-tracing API where a map has no sight tree.
 - **Anticipates movement** to help reduce sudden appearances around corners.
 - **Keeps recently visible enemies available briefly** to reduce flickering.
 
@@ -63,6 +63,8 @@ AntiWallHack aims to reduce the enemy information available to wallhacks. When a
 3. **Keep visible enemies available.** One clear or uncertain result is enough to allow normal transmission.
 4. **Hide fully blocked enemies.** If every tested path is blocked and the grace period has expired, the plugin withholds that enemy and their collected equipment from that viewer.
 
+With a sight tree for the map, every pair of players is checked anew on every tick of the server, with 48 to 80 points on each enemy; the grace period then only puts off the hiding. Without one the older check runs: 12 points, the engine's own traces, and a limit of 4,096 of them in a tick. In doubt an enemy is shown, in both.
+
 ## How to bake map visibility
 
 VisBaker is published separately at [VisBaker](https://github.com/ZusDev/VisBaker).
@@ -70,11 +72,31 @@ You do not need to download the AntiWallHack source project to build this tool.
 
 <img src="img/wh.png" width="1200" alt="ACD (AntiCheat Defense)">
 
+## Sight trees (fork)
+
+A sight tree is a map's own collision in a form the plugin can look through quickly: one file per map, `sight/<map>.awsight` beside the plugin's DLL. The release holds no trees but the tool that makes them from the maps on your machine, [`bake/`](tools/bake/README.md):
+
+```sh
+<csgo>/addons/swiftlys2/bin/managed/dotnet/dotnet awh-bake.dll all <csgo> <csgo>/addons/swiftlys2/plugins/AntiWallHack/sight
+```
+
+It takes one to three minutes and up to 2.3 GB of memory for all maps of the game, which make 1.7 GB of files. Run it again after an update of CS2: it keeps what still fits. A tree belongs to one exact `.vpk`; the plugin refuses any other and any damaged one. Several servers of a machine should open the same files (mounted, not copied): then the memory is used once.
+
+The plugin says once for each map start which way it goes:
+
+```text
+[AntiWallHack] Sight tree active for <map>
+[AntiWallHack] No sight tree for <map>: <reason>; the older check is used
+```
+
+A tree that turns up while the map runs is taken into use within seconds. While a tree is in use, the plugin asks the engine about one line a tick that the tree says is stopped. If the engine lets too many of them through, the plugin goes back to the older check on that map by itself and writes the second line. **From about 20 players on the older check costs too much time on one core**, so watch for that line on a full server.
+
 ## Installation
 
 1. Get the packaged `AntiWallHack.zip`.
 2. Extract to your server's swiftlys2/plugins/ directory.
-3. Restart the server.
+3. Make the sight trees (above). Without them the plugin works, by the older check.
+4. Restart the server.
 
 The server files should look like this:
 
@@ -82,7 +104,10 @@ The server files should look like this:
 game/csgo/addons/swiftlys2/
 ├── plugins/
 │   └── AntiWallHack/
-│       └── AntiWallHack.dll
+│       ├── AntiWallHack.dll
+│       ├── bake/                 the tool that makes the sight trees
+│       ├── resources/maps/       VIS tables, for the older check
+│       └── sight/                <map>.awsight, made by the tool
 └── config/
     └── plugins/
         └── AntiWallHack/
@@ -107,9 +132,12 @@ The included config.jsonc contains:
   "BoundsPadding": 28,
   "CornerPrediction": true,
   "CornerPredictionSeconds": 0.2,
-  "CornerMaxDistance": 48
+  "CornerMaxDistance": 48,
+  "SightTree": "auto"
 }
 ```
+
+`SightTree` is `auto` (a sight tree where the map has one) or `off` (always the older check, exactly as in 1.0.5).
 
 ### Adjusting corner pop-in
 
@@ -123,15 +151,33 @@ For players who still see enemies pop in, the author suggests:
   "CornerMaxDistance": 64
 ```
 
-A `BoundsPadding` above 38 turns the VIS map off for every player (`VisibilityMap.TrustHull` refuses the padded hull), so every viewer-enemy pair is traced: more trace work per tick, and no pair is hidden by the VIS map alone.
+With a sight tree there is less to adjust: many more points are tried, a ducked viewer is also checked from standing height, and a viewer whose connection needs more than 50 ms for a round trip a tenth of a second further along.
+
+In the older check a `BoundsPadding` above 38 turns the VIS map off for every player (`VisibilityMap.TrustHull` refuses the padded hull), so every viewer-enemy pair is traced: more trace work per tick, and no pair is hidden by the VIS map alone.
 
 ## Performance
+
+Time of the whole plugin on the game's thread, in milliseconds a tick, average / worst: bots in a fight with machine guns and smokes, everybody a viewer, 20 seconds each, the two ways side by side on the same server machine.
+
+| Bots | de_dust2, sight tree | de_dust2, older check | de_inferno, sight tree | de_inferno, older check |
+|---|---|---|---|---|
+| 10 | 0.2 / 0.8 | 1.7 / 6.7 | 0.5 / 3.9 | 2.7 / 5.7 |
+| 20 | 0.7 / 1.6 | 2.3 / 7.9 | 0.5 / 3.0 | 7.6 / 16.3 |
+| 24 | 1.2 / 1.9 | 5.4 / 11.6 | 0.9 / 1.6 | 9.5 / 16.8 |
+| 28 | 1.0 / 1.6 | 9.9 / 17.5 | 1.3 / 2.3 | 13.7 / 21.7 |
+| 30 | 1.2 / 2.5 | 10.6 / 15.1 | 1.4 / 5.1 | 12.5 / 25.3 |
+
+The server kept its 64 ticks a second at every count with the sight tree. With the older check it fell to 58 on de_dust2 and to 40 on de_inferno, in the slowest five seconds with 28 bots.
+
+The averages repeat; the worst tick does not: two later runs with 30 bots had 3.6 to 4.5 ms on these maps. A memory collection of .NET (1 to 3 ms, three to five times in six minutes) is in some of those ticks, a few engine lines that are slow once in a server's first minute in others, and one of 4.3 ms is not explained. The very first tick with living players takes about 10 ms. Not measured: more than 30 players, and people instead of bots. How it works, what was measured and what was not: [docs/thirty-two.md](docs/thirty-two.md).
+
+The rest of this section is about the older check.
 
 Open paths can finish after one ray, fully blocked enemies can need all 12 sample rays, plus another 12 for predicted positions when players move.
 
 The plugin reuses visibility decisions within the same tick. If the shared trace budget runs out, it leaves affected enemies available instead of hiding them without a completed check. A smaller budget can reduce trace work but also reduce filtering coverage.
 
-For 32 players (16 against 16, or all against all) those rays are too many for one core. A design that replaces them with a ray caster of its own over the map's collision geometry is in [docs/thirty-two.md](docs/thirty-two.md), its prototype with benchmark and proof in [tools/thirty-two](tools/thirty-two). It is not part of the plugin yet.
+For 32 players (16 against 16, or all against all) those rays are too many for one core. That is what the sight trees are for.
 
 ## Fork base: release 1.0.5 and the author's newer 1.0.5 build
 
@@ -183,6 +229,8 @@ A VIS table belongs to one exact build of a map's `.vpk` (its size and hash are 
 
 The tables were made with ZusDev's [VisBaker](https://github.com/ZusDev/VisBaker) 1.0.0 (MIT) and one small addition: these three map files store some numbers with two KV3 value types VisBaker 1.0.0 does not know (26 and 27, the constants 0 and 1 as uint32), so it stops at them with `Unknown KV3 type: 26`. The addition and how to build it are in [`tools/visbaker`](tools/visbaker). With it, VisBaker still makes the nine other tables byte for byte as they were released.
 
+`1.0.6-ace.1` changes the table of `de_train`: its bushes no longer count as walls (`wall-rule.patch`, the same rule as for the sight trees). With that patch the eleven other tables come out byte for byte as they were. The tables are used only where a map has no sight tree.
+
 ## Smoke filtering on new CS2 builds (fork)
 
 Upstream turns smoke filtering off on any server binary it has not checked by hand, so every CS2 update leaves smokes hiding nobody until a new release. This fork keeps smoke filtering on and makes every smoke prove that the private smoke data is still where the plugin reads it:
@@ -203,7 +251,25 @@ The smoke check returns the same bits as upstream's for every line; only its spe
 
 On the test server (build 2000951, 10 bot viewers, 4 to 6 probe smokes on the players) a walk went from about 15.5 to 3.9 us and a whole smoke line from about 41 to 15 us. Upstream's walk (`ContributionUpstream`) and `Clip` stay in the source for the test tools: `awh_smoke_probe check on|off` compares every walk the filter makes with upstream's, `awh_smoke_probe sweep N` compares N lines per live smoke (including axis-parallel and very long ones), and `awh_smoke_probe record` then `awh_smoke_probe replay` times recorded game lines and compares `ClipFast` with `Clip`, including NaN, infinite and edge values.
 
+With a sight tree smokes are read differently. A smoke is copied out of the game only while a line that no wall stops runs from a living player to an opponent through it, at most four in a tick, and the copy serves until the game writes the smoke anew, which its header tells. A smoke without a right copy hides nobody. `awh_smoke_probe watch on|off` reads the oldest living smoke on every tick and prints once a second how often its cells changed and whether the header told of every change (`without the header 0`): run it after an update of CS2.
+
+## Sight tree against the engine (fork test tool)
+
+Server console commands:
+
+- `awh_sight` prints the state: the tree's faces, the doors and props that are followed, and what the live audit has counted.
+- `awh_sight lines N [seed]` asks the tree and the engine about the same N random lines between places where players can stand, 2,000 a tick, and prints one line with the counts. `tree_stops_engine_not` is the number that matters: each of these lines is printed with the wall that stopped it. On four maps with 100,000 lines each there were 0 to 4, all of them within 0.06 units of the edge of a face. `engine_stops_by_map` counts lines the engine stops and the tree does not: the sky, clip brushes for grenades, sound blockers and what bullets pass, none of which hides a player.
+
 ## Compare harness (fork test tool)
+
+**With a sight tree** the two ways are not meant to be equal, and the lines below about equal traces and states do not apply. Every 5 s and in `awh_compare status` there is one more line that counts every pair on every tick:
+
+```text
+[awh-compare] tree pairs=.. both_hide=.. both_show=.. | only the tree hides: old_saw_walls=.. old_saw_smoke=.. old_smoke_used_up=.. old_grace=.. old_unknown=.. | only the older way hides: tree_sees=.. tree_grace=.. tree_undecided=..
+```
+
+`old_saw_walls` must stay at next to nothing: the older way sees the target on this very tick, and the tree says walls hide it. Each case is printed with the line in question. `old_saw_smoke` is the same for smoke. The other counts of the first half are the older way's own slack: it had used up its allowance of smoke walks (`old_smoke_used_up`) or traces (`old_unknown`), or had not asked again yet (`old_grace`). The second half is what the new way shows more. The rest of this section is about comparing the older check with upstream's.
+
 
 The fork carries a copy of upstream's pipeline (release 1.0.5, ported from the decompiled DLL: `PlayerVisibility`, `LineOfSight` and `PlayerSnapshot` under `src/Reference/`, unchanged except for the `awh_test_bot_viewers` switch in its `Eligible`, four test counters, a read-only `FilterSameTeam` accessor and an `EngineLatency` snapshot field that records its latency read). While compare is on, the copy runs after every pass of the fork's filter (each CheckTransmit call, and each tick-driven pass of `awh_test_bot_viewers 2`) on the same tick, with the same viewers in the same order. It has its own snapshots, pair state, trace budget and smoke state, and it never withholds anything. For each recipient the harness compares whether each side filters that recipient at all, and the set of entity indices each side would withhold. After each pass it also compares the two pipelines' internal state: every pair verdict and deadline (64x64), the trace and budget-skip counts, and the smoke filter's state. Every filter reset, per-player invalidation (spawn, death, disconnect) and HE detonation reaches both sides. The fork's withholds do not change, and with compare off the only added cost is a null test and the fork's own `EngineLatency` field store (one float per human viewer per pass).
 
@@ -243,6 +309,8 @@ A run passes only if all of these hold:
 - the result states whether the smoke path was covered (`smoke=1/1` and `smoke_passes` > 0) or not, and whether the human latency path was (`latency` reads > 0).
 
 ## Peek probe (fork test tool)
+
+It works the same with a sight tree. A hide by smoke is then told from one by walls with the tree's own lines, and `vis` does not occur.
 
 `awh_peek` measures how the filter behaves in a peek: does it ever withhold an enemy whose body is really in sight, and how long before the real line of sight opens does it send a withheld enemy again. It runs after each pass's withhold decisions (each CheckTransmit call, and each tick-driven pass of `awh_test_bot_viewers 2`), before `awh_compare`'s reference, and only reads the filter's state: no withheld set, pair verdict, deadline, trace count or smoke budget changes. It has its own traces and its own trace budget per tick (default 1024). When it is off, the only cost on the hot path is one static bool test. An exception inside the probe is logged once and turns the probe off; the filter keeps running. It works with `awh_compare` on or off.
 
