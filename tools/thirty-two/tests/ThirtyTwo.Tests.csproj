@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Needs neither a map nor VisBaker: everything here is built from made-up geometry. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>AntiWallHack.ThirtyTwo.Tests</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Sight/*.cs" LinkBase="Sight" />
+    <Compile Include="../Lab/BruteForce.cs;../Lab/Clock.cs" LinkBase="Lab" />
+    <Compile Include="../../../src/Visibility/CornerPrediction.cs;../../../src/Helpers/VisibilityRules.cs" LinkBase="Plugin" />
+    <PackageReference Include="xunit.v3" Version="4.0.1" />
+    <Using Include="Xunit" />
+  </ItemGroup>
+</Project>

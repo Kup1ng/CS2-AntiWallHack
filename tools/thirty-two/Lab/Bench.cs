@@ -1,0 +1,128 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Runtime.Intrinsics;
+using AntiWallHack.Sight;
+
+namespace AntiWallHack.ThirtyTwo;
+
+/// <summary>
+/// Times the design's whole sight work of a tick over made paths, on one thread. Every session is played several times
+/// and the least time of each tick counts: the work is the same every time, so what differs is other programs' doing.
+/// </summary>
+public static class Bench
+{
+    /// <summary>One group of players.</summary>
+    public readonly record struct Mode(string Name, int Players, bool Ffa, bool Crowd);
+
+    /// <summary>The groups the owner asked about.</summary>
+    public static readonly Mode[] Modes =
+    [
+        new("5v5", 10, false, false), new("10v10", 20, false, false), new("16v16", 32, false, false), new("32 ffa", 32, true, false),
+        new("16v16 crowd", 32, false, true), new("32 ffa crowd", 32, true, true),
+    ];
+
+    /// <summary>
+    /// Runs every mode. With <paramref name="cold"/> the processor's caches are emptied before each tick, which is what
+    /// the game's own work between two of our turns does at worst.
+    /// </summary>
+    public static void Run(MapSource map, NavGraph nav, SightTree tree, float seconds, bool cold, int grace, SightSettings settings, string? only, int rounds)
+    {
+        Console.WriteLine($"{map.Name}: {(cold ? "caches emptied before every tick" : "warm caches")}, {seconds:F0} s of play, 64 ticks a second, least of {rounds} rounds, one thread, Vector512 {(Vector512.IsHardwareAccelerated ? "on" : "off")}");
+        Console.WriteLine("  mode          pairs/tick hidden% walks/tick covers/tick |  mean us    p50    p95    p99  p99.9    max");
+
+        foreach (var mode in Modes)
+        {
+            if (only != null && mode.Name != only)
+                continue;
+
+            var session = new Walkers(nav, tree, 32 + mode.Players, mode.Crowd).Play(mode.Players, seconds, mode.Ffa);
+            Measure(session, tree, grace, settings, cold: false, 256);
+            var (times, sum) = Measure(session, tree, grace, settings, cold, int.MaxValue);
+
+            for (int round = 1; round < rounds; round++)
+            {
+                var again = Measure(session, tree, grace, settings, cold, int.MaxValue).Times;
+
+                for (int i = 0; i < times.Length; i++)
+                    times[i] = Math.Min(times[i], again[i]);
+            }
+
+            Array.Sort(times);
+            double At(double share) => times[Math.Min(times.Length - 1, (int)(share * times.Length))];
+            double n = times.Length;
+            Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                $"  {mode.Name,-13} {sum.Pairs / n,8:F0} {100.0 * sum.Hidden / Math.Max(1, sum.Pairs),7:F1} {sum.Walks / n,10:F1} {sum.Covers / n,10:F0}  | {times.Average(),8:F1} {At(0.5),6:F0} {At(0.95),6:F0} {At(0.99),6:F0} {At(0.999),6:F0} {times[^1],6:F0}{(sum.Undecided > 0 ? $"  undecided {sum.Undecided} in {sum.UndecidedTicks} ticks" : "")}{(sum.Allocated > 0 ? $"  {sum.Allocated} bytes allocated" : "")}"));
+        }
+    }
+
+    private struct Totals
+    {
+        public long Pairs, Hidden, Walks, Covers, Undecided, UndecidedTicks, Allocated;
+    }
+
+    private static (double[] Times, Totals Sum) Measure(Session session, SightTree tree, int grace, SightSettings settings, bool cold, int most)
+    {
+        int players = session.Teams.Length, ticks = Math.Min(most, session.States.Length);
+        using var field = new SightField(tree, players, settings);
+        var clock = new Clock(players, grace, everyTick: true);
+        var times = new double[ticks];
+        var sum = new Totals();
+        long withheld = 0, before = GC.GetAllocatedBytesForCurrentThread();
+
+        for (int tick = 0; tick < ticks; tick++)
+        {
+            if (cold)
+                EmptyCaches();
+
+            var states = session.States[tick];
+            long start = Stopwatch.GetTimestamp();
+            field.BeginTick();
+
+            for (int i = 0; i < players; i++)
+                field.Set(i, in states[i]);
+
+            for (int i = 0; i < players; i++)
+            {
+                // Another viewer goes first on every tick, so that no pair is always the one the allowance misses.
+                int viewer = (i + tick) % players;
+
+                for (int target = 0; target < players; target++)
+                {
+                    if (!session.Enemy(viewer, target))
+                        continue;
+
+                    var sight = field.Look(viewer, target);
+
+                    if (sight == SightAnswer.Clear)
+                        clock.Seen(viewer, target, tick);
+                    else if (sight == SightAnswer.Stopped && clock.Over(viewer, target, tick))
+                        withheld++;
+                }
+            }
+
+            times[tick] = Stopwatch.GetElapsedTime(start).TotalMicroseconds;
+            var c = field.Counts;
+            sum.Pairs += c.Pairs;
+            sum.Hidden += c.Hidden;
+            sum.Walks += c.Walks;
+            sum.Covers += c.Covers;
+            sum.Undecided += c.Undecided;
+            sum.UndecidedTicks += c.Undecided > 0 ? 1 : 0;
+        }
+
+        sum.Allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        GC.KeepAlive(withheld);
+        return (times, sum);
+    }
+
+    // Larger than this PC's 96 MB of third-level cache.
+    private static readonly long[] Rubbish = new long[160 * 1024 * 1024 / 8];
+
+    private static void EmptyCaches()
+    {
+        var all = Rubbish;
+
+        for (int i = 0; i < all.Length; i += 8)
+            all[i]++;
+    }
+}

@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Proof tool for docs/thirty-two.md; not part of the plugin and not in its release. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>thirty-two</AssemblyName>
+    <RootNamespace>AntiWallHack.ThirtyTwo</RootNamespace>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Optimize>true</Optimize>
+    <ServerGarbageCollector>false</ServerGarbageCollector>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <!-- A checkout of VisBaker 1.0.0 with tools/visbaker's patch, whose map readers are used; and its two packages. -->
+    <VisBakerDir Condition="'$(VisBakerDir)' == ''">../../../VisBaker</VisBakerDir>
+    <VisBakerLibs Condition="'$(VisBakerLibs)' == ''">$(VisBakerDir)/bin/Release/net10.0</VisBakerLibs>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Sight/*.cs;Lab/*.cs" />
+    <Compile Include="../../src/Visibility/CornerPrediction.cs;../../src/Visibility/VisibilityMap.cs;../../src/Visibility/MapIdentity.cs;../../src/Helpers/VisibilityRules.cs" LinkBase="Plugin" />
+    <Compile Include="$(VisBakerDir)/Source2/*.cs;$(VisBakerDir)/NavMesh.cs" LinkBase="VisBaker" />
+    <Reference Include="ZstdSharp"><HintPath>$(VisBakerLibs)/ZstdSharp.dll</HintPath></Reference>
+    <Reference Include="K4os.Compression.LZ4"><HintPath>$(VisBakerLibs)/K4os.Compression.LZ4.dll</HintPath></Reference>
+  </ItemGroup>
+</Project>
