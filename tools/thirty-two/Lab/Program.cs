@@ -52,7 +52,7 @@ foreach (string name in args[2].Split(','))
             tree.Save(Path.Combine(Option("out", "."), name + ".awsight"), SightSource.Of(Path.Combine(args[1], "maps", name + ".vpk")));
             break;
         case "bench":
-            Bench.Run(map, nav, tree, Number("seconds", 60), Option("cold", "0") == "1", (int)Number("grace", 20), settings, options.GetValueOrDefault("mode"), (int)Number("rounds", 3), (int)Number("doors", 0), (int)Number("smokes", 0));
+            Bench.Run(map, nav, tree, Number("seconds", 60), Option("cold", "0") == "1", (int)Number("grace", 20), settings, options.GetValueOrDefault("mode"), (int)Number("rounds", 3), (int)Number("doors", 0), (int)Number("smokes", 0), (int)Number("holes", 0));
             break;
         case "compare":
             Compare.Run(map, nav, tree, (int)Number("pairs", 4000), settings, Environment.ProcessorCount);

@@ -52,7 +52,7 @@ never started.
 | `info` | Sizes, load times and the memory it took | |
 | `bake` | Writes each map's tree to a file | `out=<folder>` |
 | `open` | What a game server would do: checks the map file's mark, maps the tree and checks it | `from=<folder>` |
-| `bench` | Time per tick for 5v5, 10v10, 16v16 and 32 all against all, on one thread | `seconds=60` `cold=1` (empties the processor's caches before every tick) `rounds=3` (least of so many) `mode=16v16,32 ffa` `grace=20` `doors=48` (so many made doors, shut) `smokes=4` (so many made smokes, for the whole round) |
+| `bench` | Time per tick for 5v5, 10v10, 16v16 and 32 all against all, on one thread | `seconds=60` `cold=1` (empties the processor's caches before every tick) `rounds=3` (least of so many) `mode=16v16,32 ffa` `grace=20` `doors=48` (so many made doors, shut) `smokes=4` (so many made smokes, for the whole round) `holes=12` (so many tunnels shot through each). `mode` takes any group, such as `12v12`, `28 ffa` or `14v14 crowd` |
 | `compare` | Random pairs against the slow exact method (every triangle, in double precision) | `pairs=4000` |
 | `replay` | The same session through today's rule and the new one, both held against the truth | `seconds=60` `players=32` `ffa=1` `seed=7` `crowd=0` `vis=<folder of .awvis tables>` `tell=1` (every tick on which somebody in sight is withheld, and why the two rules differ) |
 

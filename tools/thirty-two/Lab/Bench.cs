@@ -22,11 +22,22 @@ internal static class Bench
         new("16v16 crowd", 32, false, true), new("32 ffa crowd", 32, true, true),
     ];
 
+    /// <summary>Reads a group: "14v14" or "28 ffa", with " crowd" behind it when all head for the same part of the map.</summary>
+    public static Mode Read(string name)
+    {
+        bool crowd = name.EndsWith(" crowd", StringComparison.Ordinal);
+        string group = crowd ? name[..^6] : name;
+        bool ffa = group.EndsWith(" ffa", StringComparison.Ordinal);
+        int side = int.Parse(ffa ? group[..^4] : group[..group.IndexOf('v', StringComparison.Ordinal)], CultureInfo.InvariantCulture);
+        return new(name, ffa ? side : 2 * side, ffa, crowd);
+    }
+
     /// <summary>
-    /// Runs every mode. With <paramref name="cold"/> the processor's caches are emptied before each tick, which is what
+    /// Runs every mode, or those named in <paramref name="only"/>. Every one of the <paramref name="smokes"/> has <paramref name="holes"/>
+    /// tunnels shot through it, as machine guns leave them. With <paramref name="cold"/> the processor's caches are emptied before each tick, which is what
     /// the game's own work between two of our turns does at worst.
     /// </summary>
-    public static void Run(MapSource map, NavGraph nav, SightTree tree, float seconds, bool cold, int grace, SightSettings settings, string? only, int rounds, int doors, int smokes)
+    public static void Run(MapSource map, NavGraph nav, SightTree tree, float seconds, bool cold, int grace, SightSettings settings, string? only, int rounds, int doors, int smokes, int holes)
     {
         Console.WriteLine($"{map.Name}: {(cold ? "caches emptied before every tick" : "warm caches")}, {seconds:F0} s of play, 64 ticks a second, least of {rounds} rounds, one thread, Vector512 {(Vector512.IsHardwareAccelerated ? "on" : "off")}");
         Console.WriteLine("  mode          pairs/tick hidden% walks/tick  most covers/tick |  mean us    p50    p95    p99  p99.9    max  start");
@@ -35,15 +46,12 @@ internal static class Bench
         var random = new Random(41);
         var boxes = Enumerable.Range(0, doors).Select(i => (At: nav.Place(random).At, Along: i % 2 == 0)).Select(d => (Min: d.At - (d.Along ? new Vector3(32, 2, 0) : new Vector3(2, 32, 0)), Max: d.At + (d.Along ? new Vector3(32, 2, 110) : new Vector3(2, 32, 110)))).ToArray();
 
-        foreach (var mode in Modes)
+        foreach (var mode in only == null ? Modes : only.Split(',').Select(Read))
         {
-            if (only != null && !only.Split(',').Contains(mode.Name))
-                continue;
-
             var session = new Walkers(nav, tree, 32 + mode.Players, mode.Crowd).Play(mode.Players, seconds, mode.Ffa);
             // Smokes stand where the first players are in the middle of each round, all of them for the whole round.
             SmokeVolume[][] clouds = [.. Enumerable.Range(0, session.States.Length / session.Round + 1).Select(r => Enumerable.Range(0, smokes)
-                .Select(i => MadeSmoke.At(session.States[Math.Min(session.States.Length - 1, r * session.Round + session.Round / 2)][i * 5 % mode.Players].Origin, 100 * r + i)).ToArray())];
+                .Select(i => MadeSmoke.At(session.States[Math.Min(session.States.Length - 1, r * session.Round + session.Round / 2)][i * 5 % mode.Players].Origin, 100 * r + i, holes)).ToArray())];
             Measure(session, tree, grace, settings, boxes, clouds, cold: false, 256);
             var (times, sum) = Measure(session, tree, grace, settings, boxes, clouds, cold, int.MaxValue);
 
