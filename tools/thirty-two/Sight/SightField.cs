@@ -30,7 +30,7 @@ public enum SightAnswer
     /// <summary>Every line ends at a wall: withhold the target once its grace time is over.</summary>
     Stopped,
 
-    /// <summary>The tick's allowance ran out before the answer: show the target on this tick, and ask again on the next.</summary>
+    /// <summary>The tick's allowance ran out before the answer: to be treated as clear, because in doubt a target is shown.</summary>
     Undecided,
 }
 
@@ -48,6 +48,9 @@ public struct SightCounts
 
     /// <summary>Remembered faces tried.</summary>
     public int Covers;
+
+    /// <summary>Pairs hidden by smoke alone.</summary>
+    public int InSmoke;
 
     /// <summary>Pairs left undecided because the tick's walks were used up.</summary>
     public int Undecided;
@@ -79,6 +82,9 @@ public sealed unsafe class SightField : IDisposable
     /// did find are kept.
     /// </summary>
     public int WalksAllowed { get; init; } = 3000;
+
+    /// <summary>This tick's smokes; null when smoke hides nobody. The owner of the field fills it.</summary>
+    internal SmokeWalls? Smokes { get; init; }
 
     /// <summary>What this tick has cost so far.</summary>
     public SightCounts Counts => counts;
@@ -152,7 +158,7 @@ public sealed unsafe class SightField : IDisposable
             int point = (clear - 1) & 127, start = (clear - 1) >> 7 & 1, turn = (clear - 1) >> 8;
 
             if (start < starts && points.Again(target, point, turn, out var at) && Reaches(Start(viewer, start), at, true, out _))
-                return SightAnswer.Clear;
+                return PastSmoke(viewer, target, pair);
 
             clear = 0;
         }
@@ -210,7 +216,7 @@ public sealed unsafe class SightField : IDisposable
                 if (Reaches(eye, end, ask, out int face))
                 {
                     clear = 1 + point + 128 * start + 256 * points.Now;
-                    return SightAnswer.Clear;
+                    return PastSmoke(viewer, target, pair);
                 }
 
                 left.Drop(point);
@@ -228,6 +234,17 @@ public sealed unsafe class SightField : IDisposable
 
         recent = (viewer, target);
         counts.Hidden++;
+        return SightAnswer.Stopped;
+    }
+
+    // The walls leave a line clear. As in the plugin, smoke hides the target only when it stops every line by itself. It is
+    // asked last here and first there, which gives the same answer, and most pairs never get this far.
+    private SightAnswer PastSmoke(int viewer, int target, float* pair)
+    {
+        if (Smokes == null || !Smokes.Hides(eyes[viewer], leads[viewer], settings.LeadSeconds, points.Of(target), points.Count(target), ref PairWalls.SmokeLine(pair)))
+            return SightAnswer.Clear;
+
+        counts.InSmoke++;
         return SightAnswer.Stopped;
     }
 

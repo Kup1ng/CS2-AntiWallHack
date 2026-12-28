@@ -172,6 +172,9 @@ public sealed unsafe class PairWalls : IDisposable
     /// </summary>
     public static ref int ClearLine(float* pair) => ref ((int*)(pair + ClearAt))[0];
 
+    /// <summary>The line smoke let through the last time.</summary>
+    public static ref int SmokeLine(float* pair) => ref ((int*)(pair + ClearAt))[1];
+
     /// <summary>Lowers every face's worth, so that one that stopped helping is replaced in the end.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void Fade(float* pair)
@@ -223,7 +226,12 @@ public sealed unsafe class PairWalls : IDisposable
                 Edge(edge + 48, cx, cy, cz, dx, dy, dz);
                 Edge(edge + 72, dx, dy, dz, ax, ay, az);
                 Edge(n, bx - ax, by - ay, bz - az, cx - ax, cy - ay, cz - az);
-                (Vector256.Load(n) * ax + Vector256.Load(n + 8) * ay + Vector256.Load(n + 16) * az).Store(g);
+                Vector256<float> nx = Vector256.Load(n), ny = Vector256.Load(n + 8), nz = Vector256.Load(n + 16);
+                var ahead = nx * ax + ny * ay + nz * az;
+                // As if the eye stood a hair further from the plane: a line that ends right at the limit of 0.99 is left to
+                // the tree, whose rounding may differ.
+                var further = ahead - Vector256.Create(1f / 128) * Vector256.Sqrt(nx * nx + ny * ny + nz * nz);
+                Vector256.ConditionalSelect(Vector256.LessThan(ahead, Vector256<float>.Zero), further, ahead).Store(g);
             }
         }
 

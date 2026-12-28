@@ -62,4 +62,20 @@ internal sealed class Today(SightTree tree, VisibilityMap? vis, SightField share
 
         return true;
     }
+
+    /// <summary>The plugin's lines that the tree leaves clear, and what the slow exact method says of each.</summary>
+    public string Explain(int viewer, int target, BruteForce brute)
+    {
+        var said = new List<string>();
+
+        for (int line = 0; line < 2 * BodyPoints.Plugin; line++)
+        {
+            Vector3 from = eyes[viewer] + (line < BodyPoints.Plugin ? Vector3.Zero : shared.Lead(viewer)), to = shared.Points.At(target, line % BodyPoints.Plugin);
+
+            if (tree.Blocker(from, to) < 0)
+                said.Add($"line {line} from {from} to {to}: {brute.Judge(from, to)}");
+        }
+
+        return string.Join("; ", said);
+    }
 }

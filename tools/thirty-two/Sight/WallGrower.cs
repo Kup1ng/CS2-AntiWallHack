@@ -6,7 +6,8 @@ namespace AntiWallHack.Sight;
 /// Joins faces that lie in one plane and share a whole edge into larger convex quads, as long as the outcome is again a
 /// convex quad. The tree keeps the map's own faces (they meet edge to edge, without a gap); the grown ones are what a
 /// pair remembers, because one wide wall hides a whole player where its pieces would each hide a part. A grown wall is
-/// the union of its pieces to within a thousandth of a unit, so it stops no line that they would not stop.
+/// the union of its pieces to within a few thousandths of a unit; <see cref="SightTree.Wall"/> gives it out smaller by more
+/// than that.
 /// </summary>
 internal sealed class WallGrower
 {

@@ -41,7 +41,7 @@ internal static class Replay
     private const int Watch = 128;
 
     /// <summary>Runs one session and prints the three answers.</summary>
-    public static void Run(SightTree tree, VisibilityMap? vis, Session session, int grace, SightSettings settings, int threads, bool tell)
+    public static void Run(SightTree tree, VisibilityMap? vis, Session session, int grace, SightSettings settings, int threads, bool tell, BruteForce? brute = null)
     {
         int players = session.Teams.Length, ticks = session.States.Length;
         var today = new bool[ticks][];
@@ -81,9 +81,12 @@ internal static class Replay
                             oldClock.Seen(v, o, t);
                             // The heart of it: whatever today's rule calls visible the new one calls visible.
                             worseAsked += newHidden ? 1 : 0;
+
+                            if (newHidden && brute != null)
+                                Console.WriteLine($"    tick {t}: {v} -> {o} is visible today and hidden by the new rule; {rule.Explain(v, o, brute)}");
                         }
 
-                        if (sight == SightAnswer.Clear)
+                        if (sight != SightAnswer.Stopped)
                             newClock.Seen(v, o, t);
 
                         today[t][v * players + o] = oldHidden;

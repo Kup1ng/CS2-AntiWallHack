@@ -68,6 +68,61 @@ public sealed class SightFieldTests
     }
 
     [Fact]
+    public void Teams_put_side_by_side_are_judged_rightly_from_the_first_tick()
+    {
+        var world = World.Clutter(250, 21);
+        using var tree = new SightTree(world.Faces);
+        var brute = new BruteForce(world.Triangles);
+        using var field = new SightField(tree, 10, new SightSettings()) { WalksAllowed = int.MaxValue };
+        var random = new Random(21);
+        Vector3 Any() => new(1600 * random.NextSingle() - 800, 1600 * random.NextSingle() - 800, 1600 * random.NextSingle() - 800);
+        var players = new PlayerState[10];
+        var inSight = new bool[100];
+        int stopped = 0, clear = 0;
+
+        for (int round = 0; round < 60; round++)
+        {
+            // Two teams of five, each in a row, somewhere else in every round: pairs borrow the walls of their neighbours.
+            Vector3 one = Any(), two = Any();
+
+            for (int i = 0; i < 10; i++)
+                players[i] = World.Stand((i < 5 ? one : two) + new Vector3(0, 45 * (i % 5), 0));
+
+            for (int tick = 0; tick < 2; tick++)
+            {
+                field.BeginTick();
+
+                for (int i = 0; i < 10; i++)
+                    field.Set(i, in players[i]);
+
+                for (int viewer = 0; viewer < 10; viewer++)
+                    for (int target = 0; target < 10; target++)
+                    {
+                        if (viewer < 5 == target < 5)
+                            continue;
+
+                        bool hidden = field.Look(viewer, target) == SightAnswer.Stopped, open = false, edge = false;
+
+                        for (int point = 0; point < field.Points.Count(target) && !open; point++)
+                        {
+                            var said = brute.Judge(players[viewer].Eye, field.Points.At(target, point));
+                            open = said == Exact.Clear;
+                            edge |= said == Exact.Edge;
+                        }
+
+                        // On the second tick the line that was clear on the first is tried again; nobody moved, so it still is.
+                        bool still = tick == 1 && inSight[viewer * 10 + target];
+                        Assert.True(open ? !hidden : hidden || edge || still, $"round {round}, tick {tick}, {viewer} to {target}: hidden {hidden}, open {open}");
+                        inSight[viewer * 10 + target] = open;
+                        _ = hidden ? stopped++ : clear++;
+                    }
+            }
+        }
+
+        Assert.True(stopped > 300 && clear > 300, $"{stopped} stopped, {clear} clear");
+    }
+
+    [Fact]
     public void Without_an_allowance_nobody_new_is_hidden()
     {
         using var tree = OneWall();

@@ -103,6 +103,52 @@ public sealed class SightTreeTests
         }
     }
 
+    // The second place is further out than any map of the game: there a float is good to a thousandth of a unit.
+    [Theory, InlineData(0), InlineData(15000)]
+    public unsafe void A_remembered_wall_never_stops_a_line_the_tree_lets_through(float away)
+    {
+        var middle = new Vector3(away, -away, away / 8);
+        using var tree = new SightTree(World.Clutter(300, 31, middle).Faces);
+        using var memory = new PairWalls(1);
+        using var points = new BodyPoints(1);
+        var random = new Random(31);
+        float* pair = memory.Of(0), to = points.Of(0);
+        var seen = new PairWalls.FromEye();
+        int near = 0, stopped = 0;
+
+        for (int i = 0; i < 20000; i++)
+        {
+            Vector3 Any() => middle + new Vector3(2000 * random.NextSingle() - 1000, 2000 * random.NextSingle() - 1000, 2000 * random.NextSingle() - 1000);
+            Vector3 eye = Any(), far = Any();
+            int face = tree.Blocker(eye, far);
+
+            if (face < 0)
+                continue;
+
+            // Lines that pass the wall's edges within a tenth of a unit, on either side, and end near the 0.99 limit or beyond.
+            var wall = tree.Wall(face);
+            Vector3[] corners = [wall.A, wall.B, wall.C, wall.D];
+
+            for (int p = 0; p < BodyPoints.Room; p++)
+            {
+                var at = Vector3.Lerp(corners[p % 4], corners[(p + 1) % 4], random.NextSingle()) + 0.1f * new Vector3(random.NextSingle() - 0.5f, random.NextSingle() - 0.5f, random.NextSingle() - 0.5f);
+                var end = eye + (at - eye) * (p % 8 == 0 ? 1 / (0.99f + 1e-5f * (random.NextSingle() - 0.5f)) : 1.05f + random.NextSingle());
+                (to[p], to[BodyPoints.Room + p], to[2 * BodyPoints.Room + p]) = (end.X, end.Y, end.Z);
+            }
+
+            int place = PairWalls.Keep(pair, wall);
+            seen.Prepare(pair, place / 8, eye);
+            var left = PointSet.First(BodyPoints.Room);
+            stopped += seen.Cover(place % 8, eye, to, BodyPoints.Room, ref left);
+
+            for (int p = 0; p < BodyPoints.Room; p++, near++)
+                if (!left.Has(p))
+                    Assert.True(tree.Blocker(eye, points.At(0, p)) >= 0);
+        }
+
+        Assert.True(stopped > near / 50, $"{stopped} of {near} lines stopped: the test does not test much");
+    }
+
     private static bool Inside(FaceList.Face w, Vector3 from, Vector3 to)
     {
         var normal = Vector3.Normalize(Vector3.Cross(w.B - w.A, w.C - w.A));

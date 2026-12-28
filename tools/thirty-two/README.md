@@ -21,11 +21,13 @@ right it is. What it is for, the numbers and the steps to bring it into the plug
 - `SightTreeFile`: the tree as a file that is mapped into memory, tied to one version of the map by size and hash, and
   refused when it is damaged. All servers of a machine share one copy.
 - `WallGrower`: joins the faces of one flat wall into large convex quads. The tree does not use them for its answers; they
-  are what a pair of players remembers.
+  are what a pair of players remembers, a hair smaller than they are.
 - `BodyPoints`: the points of a player that lines are tried to. The first twelve are the plugin's own; a cloud of 32 more
   lies elsewhere on the hull on every tick, 512 places in 16 ticks.
 - `PairWalls`: for each ordered pair the sixteen walls that stopped its lines last, tested against all points at once.
 - `MovingWalls`: boxes of doors, breakable things and props; only a line that touches one is worth asking the engine about.
+- `SmokeWalls`: the plugin's smoke rule with its own walk (`src/Smoke/SmokeOcclusion.cs`, compiled in), and in front of it
+  a few boxes per smoke that are dense throughout, tested against all points at once. Same answer, far fewer walks.
 - `SightField`: all of it together. `BeginTick`, `Set` for every player, `Look` for every pair, which
   answers clear, stopped or undecided.
 
@@ -50,9 +52,9 @@ never started.
 | `info` | Sizes, load times and the memory it took | |
 | `bake` | Writes each map's tree to a file | `out=<folder>` |
 | `open` | What a game server would do: checks the map file's mark, maps the tree and checks it | `from=<folder>` |
-| `bench` | Time per tick for 5v5, 10v10, 16v16 and 32 all against all, on one thread | `seconds=60` `cold=1` (empties the processor's caches before every tick) `rounds=3` (least of so many) `mode=16v16,32 ffa` `grace=20` `doors=48` (so many made doors, shut) |
+| `bench` | Time per tick for 5v5, 10v10, 16v16 and 32 all against all, on one thread | `seconds=60` `cold=1` (empties the processor's caches before every tick) `rounds=3` (least of so many) `mode=16v16,32 ffa` `grace=20` `doors=48` (so many made doors, shut) `smokes=4` (so many made smokes, for the whole round) |
 | `compare` | Random pairs against the slow exact method (every triangle, in double precision) | `pairs=4000` |
-| `replay` | The same session through today's rule and the new one, both held against the truth | `seconds=60` `players=32` `ffa=1` `seed=7` `crowd=0` `vis=<folder of .awvis tables>` `tell=1` (every tick on which somebody in sight is withheld) |
+| `replay` | The same session through today's rule and the new one, both held against the truth | `seconds=60` `players=32` `ffa=1` `seed=7` `crowd=0` `vis=<folder of .awvis tables>` `tell=1` (every tick on which somebody in sight is withheld, and why the two rules differ) |
 
 All take `padding=28`, `lead=0.2`, `distance=48` (the plugin's BoundsPadding, CornerPredictionSeconds, CornerMaxDistance)
 and `sidelead=1`. `least=24` leaves solids out that are narrower than that in two directions; `from=<folder>` takes baked

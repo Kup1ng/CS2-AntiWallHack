@@ -107,7 +107,7 @@ public sealed unsafe partial class SightTree : IDisposable
 
         foreach (var (root, number) in numbers)
         {
-            var wall = grower.Wall(root);
+            var wall = grower.Wall(root).DrawnIn(1f / 64);
             var to = new Span<Vector3>(walls + (long)number * 12, 4);
             (to[0], to[1], to[2], to[3]) = (wall.A, wall.B, wall.C, wall.D);
         }
@@ -124,7 +124,10 @@ public sealed unsafe partial class SightTree : IDisposable
         block[corner * 12 + 8 + lane] = value.Z;
     }
 
-    /// <summary>The grown wall that holds a face found by <see cref="Blocker"/>.</summary>
+    /// <summary>
+    /// The grown wall that holds a face found by <see cref="Blocker"/>, a sixty-fourth of a unit smaller all round: a line
+    /// along its edge is left to the tree, so that a remembered wall stops no line the tree lets through.
+    /// </summary>
     public ref readonly FaceList.Face Wall(int face) => ref *(FaceList.Face*)(walls + (long)wallOf[face] * 12);
 
     // What a walk needs of its line: the axis it runs along most (z), the two others in the order that keeps the turning

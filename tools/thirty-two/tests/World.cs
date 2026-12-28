@@ -55,8 +55,8 @@ internal sealed class World
         return this;
     }
 
-    /// <summary>Many boxes, some leaning, in a cube of 2,000 units.</summary>
-    public static World Clutter(int boxes, int seed)
+    /// <summary>Many boxes, some leaning, in a cube of 2,000 units about a middle.</summary>
+    public static World Clutter(int boxes, int seed, Vector3 middle = default)
     {
         var random = new Random(seed);
         var world = new World();
@@ -64,7 +64,7 @@ internal sealed class World
 
         for (int i = 0; i < boxes; i++)
         {
-            var at = Any(-1000, 1000);
+            var at = middle + Any(-1000, 1000);
             world.Box(at, at + Any(5, 250), random.Next(2) == 0 ? null : Quaternion.CreateFromYawPitchRoll(random.NextSingle() * 6, random.NextSingle() * 6, random.NextSingle() * 6));
         }
 

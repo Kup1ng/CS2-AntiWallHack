@@ -15,6 +15,32 @@ public sealed class FaceList
     {
         /// <summary>Whether the face is a triangle.</summary>
         public bool IsTriangle => C == D;
+
+        /// <summary>The face with every edge moved inwards; a point when nothing would be left of it.</summary>
+        public Face DrawnIn(float by)
+        {
+            Vector3[] corners = IsTriangle ? [A, B, C] : [A, B, C, D];
+            var inner = new Vector3[corners.Length];
+            var normal = Vector3.Cross(B - A, C - A);
+
+            for (int i = 0; i < corners.Length; i++)
+            {
+                Vector3 back = corners[(i + corners.Length - 1) % corners.Length] - corners[i], on = corners[(i + 1) % corners.Length] - corners[i];
+                (back, on) = (Vector3.Normalize(back), Vector3.Normalize(on));
+                inner[i] = corners[i] + (back + on) * (by / Vector3.Cross(on, back).Length());
+            }
+
+            // Every corner has to stay inside the edges it was moved away from.
+            for (int i = 0; i < corners.Length; i++)
+            {
+                Vector3 from = inner[i], to = inner[(i + 1) % corners.Length], next = inner[(i + 2) % corners.Length];
+
+                if (!(Vector3.Dot(Vector3.Cross(to - from, next - to), normal) > 0) || !(Vector3.Dot(to - from, corners[(i + 1) % corners.Length] - corners[i]) > 0))
+                    return new Face(A, A, A, A);
+            }
+
+            return new Face(inner[0], inner[1], inner[2], inner[^1]);
+        }
     }
 
     // How far a fourth corner may lie from the plane of the first three before two triangles stay two triangles. The

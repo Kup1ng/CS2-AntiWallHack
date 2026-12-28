@@ -10,7 +10,7 @@ namespace AntiWallHack.ThirtyTwo;
 /// Times the design's whole sight work of a tick over made paths, on one thread. Every session is played several times
 /// and the least time of each tick counts: the work is the same every time, so what differs is other programs' doing.
 /// </summary>
-public static class Bench
+internal static class Bench
 {
     /// <summary>One group of players.</summary>
     public readonly record struct Mode(string Name, int Players, bool Ffa, bool Crowd);
@@ -26,7 +26,7 @@ public static class Bench
     /// Runs every mode. With <paramref name="cold"/> the processor's caches are emptied before each tick, which is what
     /// the game's own work between two of our turns does at worst.
     /// </summary>
-    public static void Run(MapSource map, NavGraph nav, SightTree tree, float seconds, bool cold, int grace, SightSettings settings, string? only, int rounds, int doors)
+    public static void Run(MapSource map, NavGraph nav, SightTree tree, float seconds, bool cold, int grace, SightSettings settings, string? only, int rounds, int doors, int smokes)
     {
         Console.WriteLine($"{map.Name}: {(cold ? "caches emptied before every tick" : "warm caches")}, {seconds:F0} s of play, 64 ticks a second, least of {rounds} rounds, one thread, Vector512 {(Vector512.IsHardwareAccelerated ? "on" : "off")}");
         Console.WriteLine("  mode          pairs/tick hidden% walks/tick  most covers/tick |  mean us    p50    p95    p99  p99.9    max  start");
@@ -41,12 +41,15 @@ public static class Bench
                 continue;
 
             var session = new Walkers(nav, tree, 32 + mode.Players, mode.Crowd).Play(mode.Players, seconds, mode.Ffa);
-            Measure(session, tree, grace, settings, boxes, cold: false, 256);
-            var (times, sum) = Measure(session, tree, grace, settings, boxes, cold, int.MaxValue);
+            // Smokes stand where the first players are in the middle of each round, all of them for the whole round.
+            SmokeVolume[][] clouds = [.. Enumerable.Range(0, session.States.Length / session.Round + 1).Select(r => Enumerable.Range(0, smokes)
+                .Select(i => MadeSmoke.At(session.States[Math.Min(session.States.Length - 1, r * session.Round + session.Round / 2)][i * 5 % mode.Players].Origin, 100 * r + i)).ToArray())];
+            Measure(session, tree, grace, settings, boxes, clouds, cold: false, 256);
+            var (times, sum) = Measure(session, tree, grace, settings, boxes, clouds, cold, int.MaxValue);
 
             for (int round = 1; round < rounds; round++)
             {
-                var again = Measure(session, tree, grace, settings, boxes, cold, int.MaxValue).Times;
+                var again = Measure(session, tree, grace, settings, boxes, clouds, cold, int.MaxValue).Times;
 
                 for (int i = 0; i < times.Length; i++)
                     times[i] = Math.Min(times[i], again[i]);
@@ -57,7 +60,7 @@ public static class Bench
             times = [.. times.Where((_, tick) => tick % session.Round >= Start).Order()];
             double At(double share) => times[Math.Min(times.Length - 1, (int)(share * times.Length))];
             Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
-                $"  {mode.Name,-13} {sum.Pairs / n,8:F0} {100.0 * sum.Hidden / Math.Max(1, sum.Pairs),7:F1} {sum.Walks / n,10:F1} {sum.MostWalks,5} {sum.Covers / n,10:F0}  | {times.Average(),8:F1} {At(0.5),6:F0} {At(0.95),6:F0} {At(0.99),6:F0} {At(0.999),6:F0} {times[^1],6:F0} {start,6:F0}{(sum.Undecided > 0 ? $"  undecided {sum.Undecided} in {sum.UndecidedTicks} ticks" : "")}{(doors > 0 ? $"  engine lines {sum.Asked / n:F1}, most {sum.MostAsked}" : "")}{(sum.Allocated > 0 ? $"  {sum.Allocated} bytes allocated" : "")}"));
+                $"  {mode.Name,-13} {sum.Pairs / n,8:F0} {100.0 * sum.Hidden / Math.Max(1, sum.Pairs),7:F1} {sum.Walks / n,10:F1} {sum.MostWalks,5} {sum.Covers / n,10:F0}  | {times.Average(),8:F1} {At(0.5),6:F0} {At(0.95),6:F0} {At(0.99),6:F0} {At(0.999),6:F0} {times[^1],6:F0} {start,6:F0}{(sum.Undecided > 0 ? $"  undecided {sum.Undecided} in {sum.UndecidedTicks} ticks" : "")}{(doors > 0 ? $"  engine lines {sum.Asked / n:F1}, most {sum.MostAsked}" : "")}{(smokes > 0 ? $"  hidden by smoke {sum.InSmoke / n:F1}, smoke walks {sum.SmokeWalks / n:F0}" : "")}{(sum.Allocated > 0 ? $"  {sum.Allocated} bytes allocated" : "")}"));
         }
     }
 
@@ -66,14 +69,15 @@ public static class Bench
 
     private struct Totals
     {
-        public long Pairs, Hidden, Walks, MostWalks, Covers, Undecided, UndecidedTicks, Allocated, Asked, MostAsked;
+        public long Pairs, Hidden, Walks, MostWalks, Covers, Undecided, UndecidedTicks, Allocated, Asked, MostAsked, InSmoke, SmokeWalks;
     }
 
-    private static (double[] Times, Totals Sum) Measure(Session session, SightTree tree, int grace, SightSettings settings, (Vector3 Min, Vector3 Max)[] doors, bool cold, int most)
+    private static (double[] Times, Totals Sum) Measure(Session session, SightTree tree, int grace, SightSettings settings, (Vector3 Min, Vector3 Max)[] doors, SmokeVolume[][] clouds, bool cold, int most)
     {
         int players = session.Teams.Length, ticks = Math.Min(most, session.States.Length);
         using var moving = new MovingWalls { Stops = (_, _) => true };
-        using var field = new SightField(tree, players, settings, doors.Length > 0 ? moving : null);
+        using var smoke = new SmokeWalls();
+        using var field = new SightField(tree, players, settings, doors.Length > 0 ? moving : null) { Smokes = clouds[0].Length > 0 ? smoke : null };
         var clock = new Clock(players, grace, everyTick: true);
         var times = new double[ticks];
         var sum = new Totals();
@@ -92,6 +96,15 @@ public static class Bench
             foreach (var (min, max) in doors)
                 moving.Add(min, max);
 
+            smoke.BeginTick();
+
+            // The plugin prepares every smoke anew on every tick, and so does this.
+            foreach (var volume in clouds[tick / session.Round])
+            {
+                SmokeOcclusion.Prepare(volume);
+                smoke.Add(volume);
+            }
+
             for (int i = 0; i < players; i++)
                 field.Set(i, in states[i]);
 
@@ -107,9 +120,9 @@ public static class Bench
 
                     var sight = field.Look(viewer, target);
 
-                    if (sight == SightAnswer.Clear)
+                    if (sight != SightAnswer.Stopped)
                         clock.Seen(viewer, target, tick);
-                    else if (sight == SightAnswer.Stopped && clock.Over(viewer, target, tick))
+                    else if (clock.Over(viewer, target, tick))
                         withheld++;
                 }
             }
@@ -117,6 +130,8 @@ public static class Bench
             times[tick] = Stopwatch.GetElapsedTime(start).TotalMicroseconds;
             var c = field.Counts;
             sum.Pairs += c.Pairs;
+            sum.InSmoke += c.InSmoke;
+            sum.SmokeWalks += smoke.Walks;
             sum.Asked += moving.Asked;
             sum.MostAsked = Math.Max(sum.MostAsked, moving.Asked);
             sum.Hidden += c.Hidden;
