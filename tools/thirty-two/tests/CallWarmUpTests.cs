@@ -37,6 +37,38 @@ public sealed class CallWarmUpTests
         Assert.Equal(["get_Size", "Of", "get_Length", "Of", "Sqrt"], calls.Select(c => c.Name));
     }
 
+    // As SwiftlyS2 gives the game its trace filter: a table that the class fills when it is first used.
+    private static unsafe class Table
+    {
+        public static readonly delegate* unmanaged<int, int> Entry;
+
+        static Table() => Entry = &Back;
+
+        [System.Runtime.InteropServices.UnmanagedCallersOnly]
+        private static int Back(int number) => number + Deep.Down;
+    }
+
+    private static class Deep
+    {
+        public static readonly int Down = Environment.TickCount;
+    }
+
+    private static unsafe nint Lend() => (nint)Table.Entry;
+
+    [Fact]
+    public unsafe void Finds_what_a_class_sets_up_for_others_to_call()
+    {
+        const System.Reflection.BindingFlags Hidden = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static;
+        var setUp = Assert.Single(CallWarmUp.CallsOf(typeof(CallWarmUpTests).GetMethod(nameof(Lend), Hidden)!));
+        Assert.Equal(typeof(Table).TypeInitializer, setUp);
+        Assert.Equal("Back", Assert.Single(CallWarmUp.CallsOf(setUp)).Name);
+
+        // Compiling it ahead does it no harm.
+        var own = typeof(CallWarmUpTests).Assembly;
+        CallWarmUp.Run(own, own.GetName().Name!, default);
+        Assert.Equal(Deep.Down + 4, ((delegate* unmanaged<int, int>)Lend())(4));
+    }
+
     [Fact]
     public void Compiles_what_stands_behind_an_interface_and_what_that_calls()
     {

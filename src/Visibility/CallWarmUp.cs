@@ -7,8 +7,9 @@ namespace AntiWallHack;
 /// <summary>
 /// Compiles what the plugin's own methods call in another library, and what those call there in turn. The plugin reads
 /// players, weapons and smokes through hundreds of small getters of SwiftlyS2, each compiled at its first call: on the
-/// game's thread that made a tick of 20 ms when the first players came to life, and with this it is about 10. It runs on the
-/// loader's thread and calls none of these methods.
+/// game's thread that made a tick of 20 ms when the first players came to life, and with this it is below 10. It runs on the
+/// loader's thread and calls none of these methods. What a class sets up when it is first used counts as called: there stands
+/// what the game itself calls back, such as the filter of a trace, which took 2.7 ms on the first line that met a thing.
 /// </summary>
 internal static class CallWarmUp
 {
@@ -39,7 +40,7 @@ internal static class CallWarmUp
         {
             token.ThrowIfCancellationRequested();
 
-            foreach (var called in CallsOf(next.Method))
+            foreach (var called in CallsOf(next.Method).SelectMany(WithSetUp))
             {
                 if (called.DeclaringType is not { } type || !Belongs(type.Assembly, library) || Body(called, type, types, byName, bodies) is not { } target || !seen.Add(target))
                     continue;
@@ -52,6 +53,15 @@ internal static class CallWarmUp
         }
 
         return compiled;
+    }
+
+    // A method, and what its class does before the first of them runs.
+    private static IEnumerable<MethodBase> WithSetUp(MethodBase called)
+    {
+        yield return called;
+
+        if (called.DeclaringType is { IsInterface: false, ContainsGenericParameters: false, TypeInitializer: { } setUp } && setUp != called)
+            yield return setUp;
     }
 
     private static bool Belongs(Assembly assembly, string library) => assembly.GetName().Name?.StartsWith(library, StringComparison.Ordinal) == true;
@@ -115,7 +125,7 @@ internal static class CallWarmUp
         }
     }
 
-    /// <summary>The methods whose calls stand in this one's code.</summary>
+    /// <summary>The methods whose calls stand in this one's code, and the set-up of the classes whose static fields do.</summary>
     public static List<MethodBase> CallsOf(MethodBase method)
     {
         var calls = new List<MethodBase>();
@@ -145,11 +155,15 @@ internal static class CallWarmUp
             if (!Codes.TryGetValue(value, out var instruction))
                 return calls;
 
-            if (instruction.OperandType == OperandType.InlineMethod)
+            if (instruction.OperandType is OperandType.InlineMethod or OperandType.InlineField)
             {
                 try
                 {
-                    if (method.Module.ResolveMethod(BitConverter.ToInt32(code, i), ofType, ofMethod) is { } called)
+                    int token = BitConverter.ToInt32(code, i);
+                    var called = instruction.OperandType == OperandType.InlineMethod ? method.Module.ResolveMethod(token, ofType, ofMethod)
+                        : method.Module.ResolveField(token, ofType, ofMethod) is { IsStatic: true, IsLiteral: false, DeclaringType: { ContainsGenericParameters: false } home } ? home.TypeInitializer : null;
+
+                    if (called != null && called != method)
                         calls.Add(called);
                 }
                 catch (Exception)
