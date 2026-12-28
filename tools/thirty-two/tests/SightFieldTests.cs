@@ -32,6 +32,29 @@ public sealed class SightFieldTests
     }
 
     [Fact]
+    public void A_ducked_viewer_already_sees_what_standing_up_shows_and_a_slow_connection_what_lies_further_on()
+    {
+        // A wall as high as a ducked player, and the end of a high one.
+        using var tree = new SightTree(new World().Box(new(0, -500, -10), new(10, 0, 52)).Box(new(0, 0, -10), new(10, 500, 300)).Faces);
+        using var field = new SightField(tree, 2, new SightSettings(Padding: 0));
+        PlayerState low = World.Stand(new(-60, -300, 0)), target = World.Stand(new(60, -300, 0));
+        low = low with { Eye = low.Origin + new Vector3(0, 0, 46), Maxs = new(16, 16, 54) };
+        target = target with { Eye = target.Origin + new Vector3(0, 0, 46), Maxs = new(16, 16, 54) };
+        Assert.Equal(SightAnswer.Stopped, Look(field, low, target));
+        Assert.Equal(SightAnswer.Clear, Look(field, low with { Rise = 18 }, target));
+
+        // Running along the high wall towards its end: beyond the usual lead, within that of a slow connection.
+        PlayerState runner = World.Stand(new(-60, 75, 0), new(0, -250, 0)), far = World.Stand(new(60, 6, 0));
+        Assert.Equal(SightAnswer.Stopped, Look(field, runner, far));
+        Assert.Equal(SightAnswer.Clear, Look(field, runner with { Delay = 0.1f }, far));
+
+        // A ceiling stops the rise.
+        using var under = new SightTree(new World().Box(new(0, -500, -10), new(10, 0, 52)).Box(new(-200, -500, 47), new(-1, 0, 57)).Faces);
+        using var below = new SightField(under, 2, new SightSettings(Padding: 0));
+        Assert.Equal(SightAnswer.Stopped, Look(below, low with { Rise = 18 }, target));
+    }
+
+    [Fact]
     public void Shows_whenever_one_of_the_plugins_own_lines_is_clear()
     {
         var world = World.Clutter(400, 11);

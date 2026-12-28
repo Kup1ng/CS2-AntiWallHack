@@ -14,6 +14,9 @@ internal sealed partial class TreeSight : IDisposable
 {
     private const int Slots = 64;
 
+    // The eye of a player who stands, the round trip from which a connection is slow, and what it is given for that.
+    private const float StandingEye = 64.0625f, SlowRoundTrip = 0.05f, FurtherSeconds = 0.1f;
+
     private readonly ISwiftlyCore core;
     private readonly Config settings;
     private readonly SightTree tree;
@@ -23,6 +26,8 @@ internal sealed partial class TreeSight : IDisposable
     private readonly Things things;
     private PlayerSnapshot?[] players = [];
     private int now;
+    private readonly float[] delays = new float[Slots];
+    private readonly bool[] delayKnown = new bool[Slots];
 
     /// <summary>Makes the state for a tree.</summary>
     public TreeSight(ISwiftlyCore core, Config settings, SightTree tree)
@@ -55,12 +60,38 @@ internal sealed partial class TreeSight : IDisposable
                 continue;
 
             player.Angles.ToDirectionVectors(out var forward, out _, out _);
-            lines.Set(slot, new PlayerState(Plain(player.Origin), Plain(player.Eye), Plain(player.Mins), Plain(player.Maxs), Plain(player.Velocity), Plain(forward), player.Angles.Yaw, player.Buttons));
+            lines.Set(slot, new PlayerState(Plain(player.Origin), Plain(player.Eye), Plain(player.Mins), Plain(player.Maxs), Plain(player.Velocity), Plain(forward), player.Angles.Yaw, player.Buttons, Rise(player), Delay(player)));
             var lead = lines.Lead(slot);
             player.EyeLead = new SwiftlyS2.Shared.Natives.Vector(lead.X, lead.Y, lead.Z);
         }
 
         Perf.Stop(PerfSection.TreeSet, started);
+    }
+
+    // A ducked viewer stands up within a few ticks, over the edge it hides behind.
+    private static float Rise(PlayerSnapshot player)
+    {
+        float rise = StandingEye - (player.Eye.Z - player.Origin.Z);
+        return rise is >= 2 and < StandingEye ? rise : 0;
+    }
+
+    // The older check gives every human viewer a longer lead, by the connection's round trip. Here a slow connection gets
+    // one more start instead: a tenth of a second further along. It is read anew about once a second.
+    private float Delay(PlayerSnapshot player)
+    {
+        int slot = player.Slot;
+
+        if (!settings.CornerPrediction)
+            return 0;
+
+        if (!delayKnown[slot] || ((now + slot) & 63) == 0)
+        {
+            delayKnown[slot] = true;
+            float round = player.Player.IsFakeClient ? 0 : player.Player.ServerSideClient.NetChannel.EngineLatency;
+            delays[slot] = float.IsFinite(round) && round > SlowRoundTrip ? FurtherSeconds : 0;
+        }
+
+        return delays[slot];
     }
 
     /// <summary>Whether the viewer has the target in sight on this tick; unknown when that could not be told.</summary>
@@ -85,7 +116,7 @@ internal sealed partial class TreeSight : IDisposable
     };
 
     /// <summary>Somebody spawned, died or left: nothing remembered of this slot holds any more.</summary>
-    public void Forget(int slot) => shownUntil[slot] = 0;
+    public void Forget(int slot) => (shownUntil[slot], delayKnown[slot]) = (0, false);
 
     /// <summary>awh_peek: whether walls alone hide the target.</summary>
     public bool Walled(int viewer, int target) => lines.Walled(viewer, target);

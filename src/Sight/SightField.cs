@@ -12,7 +12,9 @@ namespace AntiWallHack.Sight;
 /// <param name="Forward">The unit view direction.</param>
 /// <param name="Yaw">The view's yaw in degrees.</param>
 /// <param name="Buttons">The movement buttons held.</param>
-public readonly record struct PlayerState(Vector3 Origin, Vector3 Eye, Vector3 Mins, Vector3 Maxs, Vector3 Velocity, Vector3 Forward, float Yaw, ulong Buttons);
+/// <param name="Rise">How much higher the eye comes when a ducked player stands up; 0 for one who stands.</param>
+/// <param name="Delay">Seconds the player's own screen may be ahead of the server beyond the usual (a slow connection).</param>
+public readonly record struct PlayerState(Vector3 Origin, Vector3 Eye, Vector3 Mins, Vector3 Maxs, Vector3 Velocity, Vector3 Forward, float Yaw, ulong Buttons, float Rise = 0, float Delay = 0);
 
 /// <summary>The settings of the plugin that decide what is in sight.</summary>
 /// <param name="Padding">BoundsPadding.</param>
@@ -57,8 +59,8 @@ public struct SightCounts
 }
 
 /// <summary>
-/// Decides, from one tick's positions, whether any line from a viewer's eye (now, and where it will soon be) reaches any
-/// point of a target. Stopped means that a wall stopped every single line of this very tick; nothing is carried over from
+/// Decides, from one tick's positions, whether any line from a viewer's eye (now, where it will soon be, and for a ducked
+/// or far-away viewer where it may be on that player's own screen already) reaches any point of a target. Stopped means that a wall stopped every single line of this very tick; nothing is carried over from
 /// an earlier one but the hint which walls to try first. Whenever a line is in doubt it counts as clear.
 /// </summary>
 public sealed unsafe class SightField : IDisposable
@@ -68,7 +70,19 @@ public sealed unsafe class SightField : IDisposable
     private readonly SightSettings settings;
     private readonly BodyPoints points;
     private readonly PairWalls walls;
-    private readonly Vector3[] eyes, leads, places;
+    private readonly Vector3[] leads, places;
+
+    // Where each player's lines start, up to three places in a row, and how many seconds ahead each of them is.
+    private readonly Vector3[] starts;
+    private readonly float[] ahead;
+    private readonly int[] many;
+    private const int Starts = 3;
+
+    // A third place nearer than this to the second one shows nothing new.
+    private const float Worth = 6;
+
+    // A clear line is kept as one number: 1 + the point + the start above it + the turn of the clouds above that.
+    private const int StartAt = 128, TurnAt = 512;
 
     // Units a player may move in one tick before it counts as put somewhere else (3,500 a second allow 55).
     private const float Jump = 128;
@@ -101,7 +115,9 @@ public sealed unsafe class SightField : IDisposable
         this.moving = moving;
         points = new BodyPoints(players);
         walls = new PairWalls(players);
-        eyes = new Vector3[players];
+        starts = new Vector3[players * Starts];
+        ahead = new float[players * Starts];
+        many = new int[players];
         leads = new Vector3[players];
         places = new Vector3[players];
         stopped = new (int, int)[players];
@@ -136,8 +152,24 @@ public sealed unsafe class SightField : IDisposable
             lead = wanted * CornerPrediction.ClipScale(length, tree.Fraction(state.Eye, state.Eye + wanted), false);
         }
 
-        eyes[player] = state.Eye;
         leads[player] = lead;
+        many[player] = 0;
+        AddStart(player, state.Eye, 0);
+
+        if (lead.Length() >= 1)
+            AddStart(player, state.Eye + lead, settings.LeadSeconds);
+
+        if (state.Rise > 0 || state.Delay > 0)
+        {
+            var further = lead + state.Velocity * state.Delay + new Vector3(0, 0, state.Rise);
+
+            if (Vector3.DistanceSquared(further, lead) > Worth * Worth && CornerPrediction.Finite(state.Eye + further))
+            {
+                counts.Walks++;
+                float clear = CornerPrediction.ClipScale(further.Length(), tree.Fraction(state.Eye, state.Eye + further), false);
+                AddStart(player, state.Eye + further * clear, settings.LeadSeconds + state.Delay);
+            }
+        }
 
         // Further than any run in one tick: nothing this player's pairs remember is of use any more.
         if (!(Vector3.DistanceSquared(state.Origin, places[player]) < Jump * Jump))
@@ -145,6 +177,12 @@ public sealed unsafe class SightField : IDisposable
 
         places[player] = state.Origin;
         points.Set(player, new Body(state.Origin, state.Eye, state.Mins, state.Maxs, state.Forward, lead), settings.Padding, settings.SideLead);
+    }
+
+    private void AddStart(int player, Vector3 at, float seconds)
+    {
+        int place = player * Starts + many[player]++;
+        (starts[place], ahead[place]) = (at, seconds);
     }
 
     /// <summary>Whether a line from the viewer to the target arrives.</summary>
@@ -155,15 +193,15 @@ public sealed unsafe class SightField : IDisposable
         float* pair = walls.Of(walls.Number(viewer, target));
         float* to = points.Of(target);
         int count = points.Count(target);
-        int starts = leads[viewer].Length() < 1 ? 1 : 2;
+        int ways = many[viewer];
         ref int clear = ref PairWalls.ClearLine(pair);
 
         // A player who was in sight mostly still is, along the same line.
         if (clear != 0)
         {
-            int point = (clear - 1) & 127, start = (clear - 1) >> 7 & 1, turn = (clear - 1) >> 8;
+            int point = (clear - 1) % StartAt, start = (clear - 1) % TurnAt / StartAt, turn = (clear - 1) / TurnAt;
 
-            if (start < starts && points.Again(target, point, turn, out var at) && Reaches(Start(viewer, start), at, out _, out bool untold))
+            if (start < ways && points.Again(target, point, turn, out var at) && Reaches(Start(viewer, start), at, out _, out bool untold))
                 return untold ? Undecided() : PastSmoke(viewer, target, pair);
 
             clear = 0;
@@ -178,7 +216,7 @@ public sealed unsafe class SightField : IDisposable
         PairWalls.FromEye* seen = stackalloc PairWalls.FromEye[PairWalls.Places / 8];
         int* order = stackalloc int[PairWalls.Places];
 
-        for (int start = 0; start < starts; start++)
+        for (int start = 0; start < ways; start++)
         {
             var eye = Start(viewer, start);
             var left = PointSet.First(count);
@@ -217,7 +255,7 @@ public sealed unsafe class SightField : IDisposable
                     if (untold)
                         return Undecided();
 
-                    clear = 1 + point + 128 * start + 256 * points.Now;
+                    clear = 1 + point + StartAt * start + TurnAt * points.Now;
                     return PastSmoke(viewer, target, pair);
                 }
 
@@ -255,7 +293,7 @@ public sealed unsafe class SightField : IDisposable
         if (stopped[viewer].Of == 0)
             return false;
 
-        from = Start(viewer, leads[viewer].Length() < 1 ? 0 : Roll(2));
+        from = Start(viewer, Roll(many[viewer]));
         to = points.At(target, Roll(points.Count(target)));
         face = tree.Blocker(from, to);
         return face >= 0;
@@ -264,7 +302,7 @@ public sealed unsafe class SightField : IDisposable
     /// <summary>Whether walls and things alone stop every line of a pair (diagnostics; costs a walk for every line).</summary>
     public bool Walled(int viewer, int target)
     {
-        for (int start = 0; start < (leads[viewer].Length() < 1 ? 1 : 2); start++)
+        for (int start = 0; start < many[viewer]; start++)
             for (int point = 0; point < points.Count(target); point++)
                 if (tree.Blocker(Start(viewer, start), points.At(target, point)) < 0)
                     return false;
@@ -285,7 +323,7 @@ public sealed unsafe class SightField : IDisposable
     // asked last here and first there, which gives the same answer, and most pairs never get this far.
     private SightAnswer PastSmoke(int viewer, int target, float* pair)
     {
-        if (Smokes == null || !Smokes.Hides(eyes[viewer], leads[viewer], settings.LeadSeconds, points.Of(target), points.Count(target), ref PairWalls.SmokeLine(pair)))
+        if (Smokes == null || !Smokes.Hides(starts.AsSpan(viewer * Starts, many[viewer]), ahead.AsSpan(viewer * Starts, many[viewer]), points.Of(target), points.Count(target), ref PairWalls.SmokeLine(pair)))
             return SightAnswer.Clear;
 
         counts.InSmoke++;
@@ -294,7 +332,7 @@ public sealed unsafe class SightField : IDisposable
 
     private bool Near(int one, int other) => Vector3.DistanceSquared(places[one], places[other]) < 400 * 400;
 
-    private Vector3 Start(int viewer, int start) => start == 0 ? eyes[viewer] : eyes[viewer] + leads[viewer];
+    private Vector3 Start(int viewer, int start) => starts[viewer * Starts + start];
 
     // Whether the line arrives; when it does not, the face that stopped it (-1: not one of the map's). Untold: the map
     // lets it through, and the engine could not be asked about the thing it touches.

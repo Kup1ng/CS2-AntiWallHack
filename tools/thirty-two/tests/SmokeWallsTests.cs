@@ -40,7 +40,8 @@ public sealed unsafe class SmokeWallsTests
                     all = plain.Stops(eye + start * lead, points.At(0, p), start * 0.2f);
 
             int hint = 0;
-            Assert.Equal(all, smokes.Hides(eye, lead, 0.2f, points.Of(0), points.Count(0), ref hint));
+            ReadOnlySpan<Vector3> starts = lead == Vector3.Zero ? [eye] : [eye, eye + lead];
+            Assert.Equal(all, smokes.Hides(starts, [0, 0.2f], points.Of(0), points.Count(0), ref hint));
             _ = all ? hidden++ : shown++;
             walks += all ? smokes.Walks : 0;
 

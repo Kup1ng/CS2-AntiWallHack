@@ -45,23 +45,21 @@ internal sealed unsafe class SmokeWalls : IDisposable
     }
 
     /// <summary>
-    /// Whether smoke stops every line from the eye, and from its lead when there is one, to every point.
+    /// Whether smoke stops every line from every start (each so many seconds ahead) to every point.
     /// <paramref name="hint"/> is the line that was clear last time, tried first.
     /// </summary>
-    public bool Hides(Vector3 eye, Vector3 lead, float leadSeconds, float* points, int number, ref int hint)
+    public bool Hides(ReadOnlySpan<Vector3> starts, ReadOnlySpan<float> ahead, float* points, int number, ref int hint)
     {
         if (count == 0)
             return false;
 
-        int starts = lead.Length() < 1 ? 1 : 2;
-
-        if (hint < number * starts && !Stops(eye + (hint >= number ? lead : Vector3.Zero), At(points, hint % number), hint >= number ? leadSeconds : 0))
+        if (hint < number * starts.Length && !Stops(starts[hint / number], At(points, hint % number), ahead[hint / number]))
             return false;
 
-        for (int start = 0; start < starts; start++)
+        for (int start = 0; start < starts.Length; start++)
         {
-            var from = start == 0 ? eye : eye + lead;
-            float seconds = start == 0 ? 0 : leadSeconds;
+            var from = starts[start];
+            float seconds = ahead[start];
             var left = PointSet.First(number);
 
             for (int s = 0; s < count && !left.None; s++)
