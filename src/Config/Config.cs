@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace AntiWallHack;
 
@@ -16,10 +17,12 @@ public sealed class Config
     public float CornerPredictionSeconds { get; set; } = 0.2f;
     public float CornerMaxDistance { get; set; } = 48;
     // 1.0.6: "auto" asks the map's sight tree about every pair on every tick (src/Sight) when the machine has a valid one;
-    // "off", or no valid tree, is the way of 1.0.5: the VIS table and the engine's traces after each grace time.
+    // "off", or no valid tree, is the way of 1.0.5: the VIS table and the engine's traces after each grace time. Anything that
+    // does not say off is auto: a slip in this one word must not leave a server without any protection.
+    [JsonConverter(typeof(TreeSwitch))]
     public string SightTree { get; set; } = "auto";
 
-    internal bool UseSightTree => !SightTree.Trim().Equals("off", StringComparison.OrdinalIgnoreCase);
+    internal bool UseSightTree => SightTree != "off";
 
     internal static bool CanFilterWithConvar(string? value)
     {
@@ -47,12 +50,22 @@ public sealed class Config
             throw new InvalidDataException("Config bounds: VisibleGraceTicks 0..640; BoundsPadding 0..256; CornerPredictionSeconds 0..0.2; CornerMaxDistance 0..64.");
         }
 
-        if (value.SightTree?.Trim().ToLowerInvariant() is not ("auto" or "off"))
+        return value;
+    }
+
+    // "off" and false are off; every other value of any kind is auto.
+    private sealed class TreeSwitch : JsonConverter<string>
+    {
+        public override bool HandleNull => true;
+
+        public override string Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
         {
-            throw new InvalidDataException("Config: SightTree is \"auto\" or \"off\".");
+            bool off = reader.TokenType == JsonTokenType.False || (reader.TokenType == JsonTokenType.String && reader.GetString()!.Trim().Equals("off", StringComparison.OrdinalIgnoreCase));
+            reader.Skip();
+            return off ? "off" : "auto";
         }
 
-        return value;
+        public override void Write(Utf8JsonWriter writer, string value, JsonSerializerOptions options) => writer.WriteStringValue(value);
     }
 
     // The newer 1.0.5 build's text and SightTree (CRLF line breaks whatever the checkout's line endings are; the file
