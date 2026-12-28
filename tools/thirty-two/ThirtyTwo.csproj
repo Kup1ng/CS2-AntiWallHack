@@ -17,7 +17,7 @@
     <VisBakerLibs Condition="'$(VisBakerLibs)' == ''">$(VisBakerDir)/bin/Release/net10.0</VisBakerLibs>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="Sight/*.cs;Lab/*.cs;../bake/MapWalls.cs;../bake/Rules.cs" />
+    <Compile Include="../../src/Sight/*.cs;Lab/*.cs;../bake/MapWalls.cs;../bake/Rules.cs" />
     <Compile Include="../../src/Visibility/CornerPrediction.cs;../../src/Visibility/VisibilityMap.cs;../../src/Visibility/MapIdentity.cs;../../src/Helpers/VisibilityRules.cs;../../src/Smoke/SmokeOcclusion.cs" LinkBase="Plugin" />
     <Compile Include="$(VisBakerDir)/Source2/*.cs;$(VisBakerDir)/NavMesh.cs" LinkBase="VisBaker" />
     <Reference Include="ZstdSharp"><HintPath>$(VisBakerLibs)/ZstdSharp.dll</HintPath></Reference>

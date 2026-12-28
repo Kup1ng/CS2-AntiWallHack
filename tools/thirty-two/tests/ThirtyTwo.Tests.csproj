@@ -11,10 +11,10 @@
     <NoWarn>$(NoWarn);xUnit1051</NoWarn>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../Sight/*.cs" LinkBase="Sight" />
+    <Compile Include="../../../src/Sight/*.cs" LinkBase="Sight" />
     <Compile Include="../../bake/Rules.cs" LinkBase="Bake" />
     <Compile Include="../Lab/BruteForce.cs;../Lab/Clock.cs;../Lab/MadeSmoke.cs" LinkBase="Lab" />
-    <Compile Include="../../../src/Visibility/CornerPrediction.cs;../../../src/Helpers/VisibilityRules.cs;../../../src/Smoke/SmokeOcclusion.cs" LinkBase="Plugin" />
+    <Compile Include="../../../src/Visibility/CornerPrediction.cs;../../../src/Visibility/SightLoader.cs;../../../src/Visibility/SightWarmUp.cs;../../../src/Visibility/MapIdentity.cs;../../../src/Visibility/WorkerAffinity.cs;../../../src/Helpers/VisibilityRules.cs;../../../src/Smoke/SmokeOcclusion.cs" LinkBase="Plugin" />
     <PackageReference Include="xunit.v3" Version="4.0.1" />
     <Using Include="Xunit" />
   </ItemGroup>

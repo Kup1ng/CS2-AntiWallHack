@@ -75,6 +75,10 @@ public sealed unsafe class SightField : IDisposable
     private SightCounts counts;
     private (int Viewer, int Target) recent;
 
+    // For the live audit: of each viewer's targets hidden by walls on this tick one at random, and how many there were.
+    private readonly (int Target, int Of)[] stopped;
+    private uint dice = 2463534242;
+
     /// <summary>
     /// Walks of the tree allowed in one tick; a pair that would need more is undecided. An ordinary tick of 32 players
     /// all against all takes 300 to 1,650, by the map. Only when everybody is put somewhere else at once (a round
@@ -100,6 +104,7 @@ public sealed unsafe class SightField : IDisposable
         eyes = new Vector3[players];
         leads = new Vector3[players];
         places = new Vector3[players];
+        stopped = new (int, int)[players];
     }
 
     /// <summary>The way a player may get soon, cut at the first wall (tests and tools).</summary>
@@ -113,6 +118,7 @@ public sealed unsafe class SightField : IDisposable
     {
         counts = default;
         points.Turn();
+        Array.Clear(stopped);
     }
 
     /// <summary>Takes in one player's state of this tick.</summary>
@@ -234,7 +240,49 @@ public sealed unsafe class SightField : IDisposable
 
         recent = (viewer, target);
         counts.Hidden++;
+
+        if (Roll(++stopped[viewer].Of) == 0)
+            stopped[viewer].Target = target;
+
         return SightAnswer.Stopped;
+    }
+
+    /// <summary>
+    /// One line at random of those that hid a target of this viewer on this tick, for the live audit: the tree says that
+    /// <paramref name="face"/> stops it. False when the viewer has no such target or a moving thing stops the line.
+    /// </summary>
+    public bool Sample(int viewer, out int target, out Vector3 from, out Vector3 to, out int face)
+    {
+        (target, face) = (stopped[viewer].Target, -1);
+        (from, to) = (default, default);
+
+        if (stopped[viewer].Of == 0)
+            return false;
+
+        from = Start(viewer, leads[viewer].Length() < 1 ? 0 : Roll(2));
+        to = points.At(target, Roll(points.Count(target)));
+        face = tree.Blocker(from, to);
+        return face >= 0;
+    }
+
+    /// <summary>Whether walls and things alone stop every line of a pair (diagnostics; costs a walk for every line).</summary>
+    public bool Walled(int viewer, int target)
+    {
+        for (int start = 0; start < (leads[viewer].Length() < 1 ? 1 : 2); start++)
+            for (int point = 0; point < points.Count(target); point++)
+                if (tree.Blocker(Start(viewer, start), points.At(target, point)) < 0)
+                    return false;
+
+        return true;
+    }
+
+    // A small random number below the given one (xorshift); nothing depends on it but which line is looked at.
+    private int Roll(int below)
+    {
+        dice ^= dice << 13;
+        dice ^= dice >> 17;
+        dice ^= dice << 5;
+        return (int)(dice % (uint)below);
     }
 
     // The walls leave a line clear. As in the plugin, smoke hides the target only when it stops every line by itself. It is

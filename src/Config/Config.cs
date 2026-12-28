@@ -15,6 +15,11 @@ public sealed class Config
     public bool CornerPrediction { get; set; } = true;
     public float CornerPredictionSeconds { get; set; } = 0.2f;
     public float CornerMaxDistance { get; set; } = 48;
+    // 1.0.6: "auto" asks the map's sight tree about every pair on every tick (src/Sight) when the machine has a valid one;
+    // "off", or no valid tree, is the way of 1.0.5: the VIS table and the engine's traces after each grace time.
+    public string SightTree { get; set; } = "auto";
+
+    internal bool UseSightTree => !SightTree.Trim().Equals("off", StringComparison.OrdinalIgnoreCase);
 
     internal static bool CanFilterWithConvar(string? value)
     {
@@ -41,12 +46,17 @@ public sealed class Config
         {
             throw new InvalidDataException("Config bounds: VisibleGraceTicks 0..640; BoundsPadding 0..256; CornerPredictionSeconds 0..0.2; CornerMaxDistance 0..64.");
         }
-        
+
+        if (value.SightTree?.Trim().ToLowerInvariant() is not ("auto" or "off"))
+        {
+            throw new InvalidDataException("Config: SightTree is \"auto\" or \"off\".");
+        }
+
         return value;
     }
 
-    // Exactly the newer 1.0.5 build's text (CRLF line breaks whatever the checkout's line endings are; the file written
-    // from it still ends with Environment.NewLine).
-    internal const string DefaultText = "{\r\n  \"Enabled\": true,\r\n  \"Debug\": false,\r\n  \"FilterTeammates\": false,\r\n  \"SmokeOcclusion\": true,\r\n  \"VisibleGraceTicks\": 20,\r\n  \"BoundsPadding\": 28,\r\n  \"CornerPrediction\": true,\r\n  \"CornerPredictionSeconds\": 0.2,\r\n  \"CornerMaxDistance\": 48\r\n}";
+    // The newer 1.0.5 build's text and SightTree (CRLF line breaks whatever the checkout's line endings are; the file
+    // written from it still ends with Environment.NewLine).
+    internal const string DefaultText = "{\r\n  \"Enabled\": true,\r\n  \"Debug\": false,\r\n  \"FilterTeammates\": false,\r\n  \"SmokeOcclusion\": true,\r\n  \"VisibleGraceTicks\": 20,\r\n  \"BoundsPadding\": 28,\r\n  \"CornerPrediction\": true,\r\n  \"CornerPredictionSeconds\": 0.2,\r\n  \"CornerMaxDistance\": 48,\r\n  \"SightTree\": \"auto\"\r\n}";
 }
 

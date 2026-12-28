@@ -106,7 +106,7 @@ public sealed unsafe partial class SightTree
         long length = new FileInfo(path).Length;
 
         if (length < HeadBytes)
-            throw new InvalidDataException("Sight file is too short: " + path);
+            throw new InvalidDataException("its file is too short");
 
         try
         {
@@ -117,15 +117,15 @@ public sealed unsafe partial class SightTree
             var head = *(Head*)start;
 
             if (head.Magic != Magic)
-                throw new InvalidDataException("Not a sight file, or of another version: " + path);
+                throw new InvalidDataException("its file is of another kind or version");
 
             if (head.SourceSize != source.Size || head.SourceHash != source.Hash)
-                throw new InvalidDataException("The map has changed since this sight file was made: " + path);
+                throw new InvalidDataException("the map has changed since it was made");
 
             (Faces, Walls, nodeCount, blockCount) = (head.Faces, head.Walls, head.Nodes, head.Blocks);
 
             if (Faces <= 0 || Walls <= 0 || nodeCount <= 0 || blockCount <= 0 || length != HeadBytes + Bytes)
-                throw new InvalidDataException("Sight file has the wrong length: " + path);
+                throw new InvalidDataException("its file has the wrong length");
 
             memory = start + HeadBytes;
             nodes = (float*)memory;
@@ -135,7 +135,7 @@ public sealed unsafe partial class SightTree
 
             // This also brings every page in before the game thread asks for one.
             if (Checksum(cancellation) != head.Checksum || !Sound())
-                throw new InvalidDataException("Sight file is damaged: " + path);
+                throw new InvalidDataException("its file is damaged");
         }
         catch
         {
