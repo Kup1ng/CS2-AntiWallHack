@@ -35,10 +35,10 @@ internal sealed partial class SmokeManager
 
     private readonly List<Copy> copies = [];
 
-    /// <summary>Makes room for a fight's smokes, so that a tick does not have to.</summary>
+    /// <summary>Makes room for all smokes there can be, so that a tick does not have to.</summary>
     public void MakeRoom()
     {
-        while (copies.Count < 16)
+        while (copies.Count < volumes.Length)
             copies.Add(new Copy());
     }
 

@@ -26,6 +26,7 @@ internal static class SightWarmUp
             return;
 
         CompileAll(token);
+        CallWarmUp.Run(typeof(SightWarmUp).Assembly, "SwiftlyS2", token);
 
         using var moving = new MovingWalls { Stops = static (_, _) => MovingWalls.Passed };
         var smokes = new SmokeWalls();
