@@ -16,6 +16,9 @@ public sealed class FaceList
         /// <summary>Whether the face is a triangle.</summary>
         public bool IsTriangle => C == D;
 
+        /// <summary>How far D lies from the plane of A, B and C, which is the plane a line is tested against; not a number when those three have none.</summary>
+        public float Unevenness => MathF.Abs(Vector3.Dot(D - A, Vector3.Normalize(Vector3.Cross(B - A, C - A))));
+
         /// <summary>The face with every edge moved inwards; a point when nothing would be left of it.</summary>
         public Face DrawnIn(float by)
         {

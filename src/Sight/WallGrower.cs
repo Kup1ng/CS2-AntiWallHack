@@ -12,6 +12,9 @@ namespace AntiWallHack.Sight;
 internal sealed class WallGrower
 {
     private const float Tolerance = 1e-3f;
+
+    // How far a grown wall's fourth corner may lie from the plane of its first three, which is the plane it is used with.
+    private const float Flat = 1f / 128;
     private readonly List<Vector3[]?> walls = [];
     private readonly List<Vector3> normals = [];
     private readonly List<int> parents = [];
@@ -51,9 +54,10 @@ internal sealed class WallGrower
     public FaceList.Face Wall(int face)
     {
         int at = Root(face);
-        var w = walls[at]!;
-        return new FaceList.Face(w[0], w[1], w[2], w.Length == 4 ? w[3] : w[2]);
+        return AsFace(walls[at]!);
     }
+
+    private static FaceList.Face AsFace(Vector3[] w) => new(w[0], w[1], w[2], w.Length == 4 ? w[3] : w[2]);
 
     /// <summary>The number of the grown wall that holds a face.</summary>
     public int Root(int face)
@@ -64,13 +68,32 @@ internal sealed class WallGrower
         return face;
     }
 
+    // The corners in the same order, begun where the first three span the most: they give the wall its plane, and three that
+    // lie almost on one line would give any.
+    private static Vector3[] Steady(Vector3[] wall)
+    {
+        int best = 0;
+        float most = -1;
+
+        for (int i = 0; i < wall.Length; i++)
+        {
+            float area = Vector3.Cross(wall[(i + 1) % wall.Length] - wall[i], wall[(i + 2) % wall.Length] - wall[i]).LengthSquared();
+
+            if (area > most)
+                (best, most) = (i, area);
+        }
+
+        return [.. wall[best..], .. wall[..best]];
+    }
+
     private int Add(Vector3[] wall)
     {
+        wall = Steady(wall);
         int id = walls.Count;
         walls.Add(wall);
         parents.Add(-1);
         var normal = Vector3.Cross(wall[1] - wall[0], wall[2] - wall[0]);
-        normals.Add(Vector3.Normalize(normal.LengthSquared() > 1e-8f || wall.Length == 3 ? normal : Vector3.Cross(wall[2] - wall[0], wall[3] - wall[0])));
+        normals.Add(Vector3.Normalize(normal));
 
         for (int i = 0; i < wall.Length; i++)
             edges[(wall[i], wall[(i + 1) % wall.Length])] = id;
@@ -132,6 +155,7 @@ internal sealed class WallGrower
                 return null;
         }
 
-        return [.. loop];
+        var grown = Steady([.. loop]);
+        return AsFace(grown).Unevenness <= Flat ? grown : null;
     }
 }

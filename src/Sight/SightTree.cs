@@ -28,6 +28,9 @@ public sealed unsafe partial class SightTree : IDisposable
     /// <summary>A line that gets this far is clear (the rule of the plugin: 0.99 of the way counts as arrived).</summary>
     public const float Arrived = 0.99f;
 
+    // How far a wall's fourth corner may be from the plane of the others; less than what it is drawn in by.
+    private const float Uneven = 1f / 64;
+
     // Boxes are widened by this much, which is more than the rounding of a coordinate inside a CS2 map.
     private const float Widen = 1f / 32;
 
@@ -108,6 +111,12 @@ public sealed unsafe partial class SightTree : IDisposable
         foreach (var (root, number) in numbers)
         {
             var wall = grower.Wall(root).DrawnIn(1f / 64);
+
+            // A wall used with a wrong plane would hide what stands in front of it. Shrunk to a point it hides nobody, and the
+            // faces it was made of still stop their lines.
+            if (!(wall.Unevenness <= Uneven))
+                wall = Point(wall.A);
+
             var to = new Span<Vector3>(walls + (long)number * 12, 4);
             (to[0], to[1], to[2], to[3]) = (wall.A, wall.B, wall.C, wall.D);
         }

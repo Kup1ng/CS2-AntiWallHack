@@ -57,8 +57,9 @@ public sealed unsafe partial class SightTree
     public const string Draft = ".part";
 
     // The last sign counts the versions. A new one is due whenever a tree of the old kind would answer wrongly or could not be
-    // read: 2 is the first whose walls are of the collision group Default only.
-    private const ulong Magic = 0x3254484749535741; // "AWSIGHT2"
+    // read: 2 is the first whose walls are of the collision group Default only, 3 the first whose grown walls take their plane
+    // from the three corners that span the most.
+    private const ulong Magic = 0x3354484749535741; // "AWSIGHT3"
     private const int HeadBytes = 4096;
 
     private MemoryMappedFile? mapping;
