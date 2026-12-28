@@ -32,7 +32,7 @@ public sealed partial class Plugin
 
         Reply(context, sights?.Current == null || visibility?.Tree is not { } way
             ? $"[awh-sight] map={mapName} tree=0 reason=\"{sights?.Reason}\""
-            : string.Create(CultureInfo.InvariantCulture, $"[awh-sight] map={mapName} tree=1 faces={sights.Current.Faces} things={way.Things} boxes={way.Boxes} audited={way.Audited.Asked} against={way.Audited.Against}"));
+            : string.Create(CultureInfo.InvariantCulture, $"[awh-sight] map={mapName} tree=1 faces={sights.Current.Faces} things={way.Things} boxes={way.Boxes} audited={way.Audited.Asked} against={way.Audited.Against} known={way.Shapes.Walls} unknown={way.Shapes.Unknown} learnt={way.Shapes.Lines} things_audited={way.ThingsAudited.Asked} things_refused={way.ThingsAudited.Refused}"));
     }
 
     private static int Number(ICommandContext context, int place, int otherwise) =>

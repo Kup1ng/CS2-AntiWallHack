@@ -86,6 +86,7 @@ internal static class Perf
     private const long ReportSeconds = 5;
 
     private static readonly long[] tickTime = new long[(int)PerfSection.Count];
+    private static readonly long[] tickLongest = new long[(int)PerfSection.Count];
     private static readonly long[] tickCalls = new long[(int)PerfSection.Count];
     private static readonly long[] sumTime = new long[(int)PerfSection.Count];
     private static readonly long[] maxTime = new long[(int)PerfSection.Count];
@@ -110,7 +111,7 @@ internal static class Perf
         if (start == 0)
             return;
 
-        tickTime[(int)section] += Stopwatch.GetTimestamp() - start;
+        Add(section, Stopwatch.GetTimestamp() - start);
         tickCalls[(int)section]++;
     }
 
@@ -119,9 +120,15 @@ internal static class Perf
         if (start == 0)
             return;
 
-        tickTime[(int)section] += Stopwatch.GetTimestamp() - start;
+        Add(section, Stopwatch.GetTimestamp() - start);
         tickCalls[(int)section]++;
         tickCounts[(int)counter] += amount;
+    }
+
+    private static void Add(PerfSection section, long time)
+    {
+        tickTime[(int)section] += time;
+        tickLongest[(int)section] = Math.Max(tickLongest[(int)section], time);
     }
 
     public static void Count(PerfCounter counter, long amount = 1)
@@ -149,6 +156,7 @@ internal static class Perf
         if (!Enabled)
             return;
 
+        SlowTicks.Begin();
         transmitAllocated = GC.GetAllocatedBytesForCurrentThread();
         transmitStart = Stopwatch.GetTimestamp();
     }
@@ -159,7 +167,8 @@ internal static class Perf
             return;
 
         long now = Stopwatch.GetTimestamp();
-        tickTime[(int)PerfSection.Transmit] += now - transmitStart;
+        Add(PerfSection.Transmit, now - transmitStart);
+        SlowTicks.Stop(now - transmitStart);
         tickCalls[(int)PerfSection.Transmit]++;
         tickCounts[(int)PerfCounter.Recipients] += recipients;
         tickCounts[(int)PerfCounter.Allocated] += GC.GetAllocatedBytesForCurrentThread() - transmitAllocated;
@@ -183,6 +192,9 @@ internal static class Perf
     {
         if (!Enabled)
             return;
+
+        SlowTicks.End(logger, tickTime[(int)PerfSection.Transmit], tickTime, tickLongest, SectionNames, tickCounts[(int)PerfCounter.TreeWalks], tickCounts[(int)PerfCounter.TreeEngine]);
+        Array.Clear(tickLongest);
 
         for (int i = 0; i < (int)PerfSection.Count; i++)
         {
@@ -248,6 +260,7 @@ internal static class Perf
     {
         Array.Clear(tickTime);
         Array.Clear(tickCalls);
+        Array.Clear(tickLongest);
         Array.Clear(tickCounts);
         transmitStart = 0;
         ClearWindow();
