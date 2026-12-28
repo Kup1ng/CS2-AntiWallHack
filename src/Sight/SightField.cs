@@ -43,14 +43,14 @@ public sealed unsafe class SightField : IDisposable
     /// Walks of the tree allowed in one tick; a pair that would need more is undecided. An ordinary tick of 32 players
     /// all against all takes 300 to 1,650, by the map.
     /// </summary>
-    public int WalksAllowed { get; init; } = 2200;
+    public int WalksAllowed { get; init; } = 2000;
 
     /// <summary>
     /// How many of them pairs may take that nothing is known about yet. When a round starts everybody is put somewhere else
     /// at once and nothing remembered helps: these are spread over the first ticks, each of which goes on where the one
     /// before stopped, because the walls it did find are kept.
     /// </summary>
-    public int FirstWalksAllowed { get; init; } = 1000;
+    public int FirstWalksAllowed { get; init; } = 900;
 
     /// <summary>This tick's smokes; null when smoke hides nobody. The owner of the field fills it.</summary>
     internal SmokeWalls? Smokes { get; init; }
