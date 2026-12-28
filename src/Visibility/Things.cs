@@ -42,6 +42,9 @@ internal sealed class Things : IDisposable
     private readonly EventDelegates.OnEntityDeleted deleted;
     private int next;
 
+    /// <summary>The smoke grenades in the world, thrown or gone off.</summary>
+    public List<CSmokeGrenadeProjectile> Smokes { get; } = new(32);
+
     /// <summary>Things followed.</summary>
     public int Count => things.Count;
 
@@ -55,7 +58,7 @@ internal sealed class Things : IDisposable
         core.Event.OnEntitySpawned += spawned;
         core.Event.OnEntityDeleted += deleted;
 
-        foreach (var entity in core.EntitySystem.GetAllEntitiesByClass<CBaseModelEntity>())
+        foreach (var entity in core.EntitySystem.GetAllEntities())
             Consider(entity);
     }
 
@@ -64,6 +67,12 @@ internal sealed class Things : IDisposable
 
     private void Consider(CEntityInstance entity)
     {
+        if (entity is CSmokeGrenadeProjectile smoke)
+        {
+            Smokes.Add(smoke);
+            return;
+        }
+
         // Players, what they carry and what they throw are never walls.
         if (entity is CBaseModelEntity and not CBasePlayerPawn and not CEconEntity and not CBaseGrenade)
             waiting.Add(entity);
@@ -164,6 +173,10 @@ internal sealed class Things : IDisposable
 
     private void Drop(nint address)
     {
+        for (int i = Smokes.Count - 1; i >= 0; i--)
+            if (Smokes[i].Address == address || !Smokes[i].IsValid)
+                Smokes.RemoveAt(i);
+
         if (!known.Remove(address, out var thing))
             return;
 
@@ -189,6 +202,7 @@ internal sealed class Things : IDisposable
         core.Event.OnEntitySpawned -= spawned;
         core.Event.OnEntityDeleted -= deleted;
         waiting.Clear();
+        Smokes.Clear();
         things.Clear();
         known.Clear();
         boxes.Clear();

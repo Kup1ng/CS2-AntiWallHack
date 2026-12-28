@@ -124,6 +124,12 @@ public sealed unsafe partial class SightTree : IDisposable
         block[corner * 12 + 8 + lane] = value.Z;
     }
 
+    /// <summary>Numbers a face can have, some of them of none (tools and tests).</summary>
+    public int Lanes => blockCount * BlockLanes;
+
+    /// <summary>Whether a number below <see cref="Lanes"/> is a face's.</summary>
+    public bool Holds(int face) => wallOf[face] >= 0;
+
     /// <summary>
     /// The grown wall that holds a face found by <see cref="Blocker"/>, a sixty-fourth of a unit smaller all round: a line
     /// along its edge is left to the tree, so that a remembered wall stops no line the tree lets through.

@@ -60,7 +60,7 @@ internal sealed partial class LineOfSight
 internal sealed partial class SmokeManager
 {
     /// <summary>awh_peek: smoke volumes captured this tick, or -1 when no smoke check has captured them yet this tick.</summary>
-    internal int PeekVolumes => captured ? count : -1;
+    internal int PeekVolumes => Copied.Usable > 0 ? Copied.Usable : captured ? count : -1;
 
     /// <summary>awh_peek: whether smoke filtering is on.</summary>
     internal bool PeekAvailable => available;

@@ -84,7 +84,7 @@ internal static class Bench
     {
         int players = session.Teams.Length, ticks = Math.Min(most, session.States.Length);
         using var moving = new MovingWalls { Stops = (_, _) => MovingWalls.Other };
-        using var smoke = new SmokeWalls();
+        var smoke = new SmokeWalls();
         using var field = new SightField(tree, players, settings, doors.Length > 0 ? moving : null) { Smokes = clouds[0].Length > 0 ? smoke : null };
         var clock = new Clock(players, grace, everyTick: true);
         var times = new double[ticks];

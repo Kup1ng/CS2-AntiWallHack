@@ -202,7 +202,7 @@ public sealed unsafe class SightField : IDisposable
             int point = (clear - 1) % StartAt, start = (clear - 1) % TurnAt / StartAt, turn = (clear - 1) / TurnAt;
 
             if (start < ways && points.Again(target, point, turn, out var at) && Reaches(Start(viewer, start), at, out _, out bool untold))
-                return untold ? Undecided() : PastSmoke(viewer, target, pair);
+                return untold ? Undecided() : PastSmoke(viewer, target, Start(viewer, start), at, pair);
 
             clear = 0;
         }
@@ -256,7 +256,7 @@ public sealed unsafe class SightField : IDisposable
                         return Undecided();
 
                     clear = 1 + point + StartAt * start + TurnAt * points.Now;
-                    return PastSmoke(viewer, target, pair);
+                    return PastSmoke(viewer, target, eye, end, pair);
                 }
 
                 left.Drop(point);
@@ -319,11 +319,12 @@ public sealed unsafe class SightField : IDisposable
         return (int)(dice % (uint)below);
     }
 
-    // The walls leave a line clear. As in the plugin, smoke hides the target only when it stops every line by itself. It is
-    // asked last here and first there, which gives the same answer, and most pairs never get this far.
-    private SightAnswer PastSmoke(int viewer, int target, float* pair)
+    // The walls leave this line clear. As in the plugin, smoke hides the target only when it stops every line by itself. It
+    // is asked last here and first there, which gives the same answer, and most pairs never get this far. A line that
+    // runs through no smoke at all settles it.
+    private SightAnswer PastSmoke(int viewer, int target, Vector3 from, Vector3 to, float* pair)
     {
-        if (Smokes == null || !Smokes.Hides(starts.AsSpan(viewer * Starts, many[viewer]), ahead.AsSpan(viewer * Starts, many[viewer]), points.Of(target), points.Count(target), ref PairWalls.SmokeLine(pair)))
+        if (Smokes == null || !Smokes.Meets(from, to) || !Smokes.Hides(starts.AsSpan(viewer * Starts, many[viewer]), ahead.AsSpan(viewer * Starts, many[viewer]), points.Of(target), points.Count(target), ref PairWalls.SmokeLine(pair)))
             return SightAnswer.Clear;
 
         counts.InSmoke++;

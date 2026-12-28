@@ -42,8 +42,9 @@ internal static class SmokeSnapshotReader
     public const float StartTolerance = 2f / 64 + 0.001f;
 
     // detonation and expectedStart come from schema fields (m_vSmokeDetonationPos, m_nSmokeEffectTickBegin x tick
-    // interval): two fingerprints of the same smoke the private header must repeat before it is trusted.
-    public static SmokeRead Read(nint entity, int volumeOffset, float now, Vector3 detonation, float expectedStart, SmokeVolume output, byte[] frameBuffer)
+    // interval): two fingerprints of the same smoke the private header must repeat before it is trusted. With cells the
+    // volume is ready for a walk at once and its Density is left alone (SmokeCells); else the caller prepares it.
+    public static SmokeRead Read(nint entity, int volumeOffset, float now, Vector3 detonation, float expectedStart, SmokeVolume output, byte[] frameBuffer, bool cells = false)
     {
         LastMismatch = SmokeMismatch.None;
 
@@ -98,7 +99,9 @@ internal static class SmokeSnapshotReader
             if (!header.SequenceEqual(finalHeader)) 
                 continue;
 
-            if (!DecodeDensity(frameBuffer, output.Density, out int dense)) 
+            output.Center = center; output.Age = age; output.StartTime = started;
+
+            if (!(cells ? SmokeCells.Decode(frameBuffer, output, out int dense) : DecodeDensity(frameBuffer, output.Density, out dense)))
                 return SmokeRead.Invalid;
 
             // The opaque mask has no range to check, and one set bit blocks a sight line: a mask beside an all-empty
@@ -108,8 +111,6 @@ internal static class SmokeSnapshotReader
                 LastMismatch = SmokeMismatch.Opaque;
                 return SmokeRead.NotThisSmoke;
             }
-
-            output.Center = center; output.Age = age; output.StartTime = started;
 
             return SmokeRead.Ok;
         }

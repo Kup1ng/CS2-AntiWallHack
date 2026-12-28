@@ -46,6 +46,9 @@ public sealed partial class Plugin
                 case "check":
                     Core.Logger.LogInformation("[awh-smoke] check {On}: walks={Calls} mismatches={Mismatches}", SmokeCheck.On ? "on" : "off", SmokeCheck.Calls, SmokeCheck.Mismatches);
                     break;
+                case "watch":
+                    SmokeWatch.Current = args.Length > 1 && args[1] == "on" ? new SmokeWatch(Core) : null;
+                    break;
                 case "record":
                     SmokeCheck.Recorded = 0;
                     SmokeCheck.Recording = true;

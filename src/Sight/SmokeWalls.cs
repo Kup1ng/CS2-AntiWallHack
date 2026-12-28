@@ -1,5 +1,4 @@
 using System.Numerics;
-using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 
 namespace AntiWallHack.Sight;
@@ -14,14 +13,15 @@ namespace AntiWallHack.Sight;
 /// boxes are drawn in by two units, more than the walk's rounding and the one unit it skips where it enters a smoke. So
 /// this never hides a line that the plugin's walk lets through.
 /// </remarks>
-internal sealed unsafe class SmokeWalls : IDisposable
+internal sealed unsafe class SmokeWalls
 {
     private const int Most = 32, Boxes = 4, Side = 16;
     private const float Inset = 2;
 
-    // For every smoke its boxes: low x y z, high x y z.
-    private readonly float* store = (float*)NativeMemory.AlignedAlloc(Most * Boxes * 6 * 4, 64);
-    private readonly SmokeVolume[] volumes = new SmokeVolume[Most];
+    private readonly SmokeVolume?[] volumes = new SmokeVolume?[Most];
+    private readonly Vector3[] centers = new Vector3[Most];
+    private readonly float[] ages = new float[Most];
+    private readonly bool[] wanted = new bool[Most];
     private readonly ushort[] rows = new ushort[Side * Side];
     private int count;
 
@@ -34,14 +34,51 @@ internal sealed unsafe class SmokeWalls : IDisposable
     /// <summary>Forgets last tick's smokes.</summary>
     public void BeginTick() => (count, Walks) = (0, 0);
 
-    /// <summary>Takes in one smoke that <see cref="SmokeOcclusion.Prepare"/> has prepared on this tick.</summary>
-    public void Add(SmokeVolume volume)
+    /// <summary>Takes in one smoke whose cells are ready (<see cref="SmokeOcclusion.Prepare"/>, <see cref="SmokeCells"/>).</summary>
+    public int Add(SmokeVolume volume) => Add(volume.Center, volume.Age, volume);
+
+    /// <summary>
+    /// Takes in one smoke of this age and answers its number, or -1 when there are too many. One without a volume hides
+    /// nobody; whether it is worth reading out of the game is what <see cref="Wanted"/> tells afterwards.
+    /// </summary>
+    public int Add(Vector3 center, float age, SmokeVolume? volume)
     {
         if (count == Most)
-            return;
+            return -1;
 
-        volumes[count] = volume;
-        FindBoxes(volume, store + count++ * Boxes * 6);
+        if (volume != null)
+        {
+            volume.Age = age;
+
+            if (!volume.Measured)
+                FindBoxes(volume);
+        }
+
+        (centers[count], ages[count], volumes[count], wanted[count]) = (center, age, volume, false);
+        return count++;
+    }
+
+    /// <summary>Whether a line between two opponents that no wall stops ran through this smoke since <see cref="BeginTick"/>.</summary>
+    public bool Wanted(int smoke) => smoke < count && wanted[smoke];
+
+    /// <summary>
+    /// Whether this line, which no wall stops, runs through a smoke that has been read. If not, the target at its end is in
+    /// sight and nothing else need be asked. Every smoke it runs through is noted as wanted.
+    /// </summary>
+    public bool Meets(Vector3 from, Vector3 to)
+    {
+        bool read = false;
+
+        for (int i = 0; i < count; i++)
+        {
+            if (!SmokeOcclusion.ClipFast(centers[i], from, to - from, out _, out _))
+                continue;
+
+            wanted[i] = true;
+            read |= volumes[i] != null;
+        }
+
+        return read;
     }
 
     /// <summary>
@@ -63,9 +100,10 @@ internal sealed unsafe class SmokeWalls : IDisposable
             var left = PointSet.First(number);
 
             for (int s = 0; s < count && !left.None; s++)
-                if (SmokeOcclusion.AgeScale(volumes[s].Age + seconds) >= 0.2f)
-                    for (int b = 0; b < Boxes && !left.None; b++)
-                        Cover(store + (s * Boxes + b) * 6, from, points, number, ref left);
+                if (volumes[s] is { } volume && SmokeOcclusion.AgeScale(ages[s] + seconds) >= 0.2f)
+                    fixed (float* boxes = volume.Boxes)
+                        for (int b = 0; b < Boxes && !left.None; b++)
+                            Cover(boxes + b * 6, from, points, number, ref left);
 
             for (; !left.None; left.Drop(left.Next))
             {
@@ -89,14 +127,14 @@ internal sealed unsafe class SmokeWalls : IDisposable
 
         for (int i = 0; i < count; i++)
         {
-            if (!SmokeOcclusion.ClipFast(volumes[i].Center, from, to - from, out _, out _))
+            if (volumes[i] is not { } volume || !SmokeOcclusion.ClipFast(centers[i], from, to - from, out _, out _))
                 continue;
 
             if (Walks >= Allowed)
                 return false;
 
             Walks++;
-            total += SmokeOcclusion.Contribution(volumes[i], from, to, seconds);
+            total += SmokeOcclusion.Contribution(volume, from, to, seconds);
 
             if (total >= 0.2f)
                 return true;
@@ -138,9 +176,11 @@ internal sealed unsafe class SmokeWalls : IDisposable
 
     // Boxes of 2x2x2 groups whose eight cells all stop a line. Each grows from the middle of the smoke, in another order of
     // the axes, so that together they fill more of a ball than one box can.
-    private void FindBoxes(SmokeVolume volume, float* boxes)
+    private void FindBoxes(SmokeVolume volume)
     {
-        new Span<float>(boxes, Boxes * 6).Clear();
+        float[] boxes = volume.Boxes;
+        volume.Measured = true;
+        Array.Clear(boxes);
         Array.Clear(rows);
         int full = 0;
         var sum = Vector3.Zero;
@@ -223,14 +263,4 @@ internal sealed unsafe class SmokeWalls : IDisposable
 
     // Every third bit of a group's number, from the lowest.
     private static int Unmix(int group) => (group & 1) | ((group >> 2) & 2) | ((group >> 4) & 4) | ((group >> 6) & 8);
-
-    /// <summary>Frees the boxes.</summary>
-    public void Dispose()
-    {
-        NativeMemory.AlignedFree(store);
-        GC.SuppressFinalize(this);
-    }
-
-    /// <summary>Frees the boxes when nobody did.</summary>
-    ~SmokeWalls() => NativeMemory.AlignedFree(store);
 }

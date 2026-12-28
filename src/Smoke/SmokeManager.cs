@@ -102,18 +102,8 @@ internal sealed partial class SmokeManager
 
                 int volumeOffset = OperatingSystem.IsWindows() ? SmokeCompatibility.WindowsVolumeOffset : SmokeCompatibility.LinuxVolumeOffset;
 
-                if (layout == 0)
-                {
-                    layout = SmokeCompatibility.LayoutMatches(entity, volumeOffset, out string detail) ? 1 : -1;
-
-                    if (layout < 0)
-                    {
-                        Disable($"smoke layout moved: {detail}");
-                        return;
-                    }
-
-                    core.Logger.LogInformation("Smoke layout matches this CS2 build: {Detail}.", detail);
-                }
+                if (!LayoutHolds(entity, volumeOffset))
+                    return;
 
                 var volume = volumes[count] ??= new SmokeVolume();
                 var detonation = entity.SmokeDetonationPos;
@@ -125,14 +115,7 @@ internal sealed partial class SmokeManager
                 if (read == SmokeRead.NotThisSmoke)
                 {
                     // Fork: this smoke hides nobody (fail-open), the others still count.
-                    // Below 0.6 s a smoke's AgeScale is 0, so it could not block anything yet; its first tick (density
-                    // still empty beside the opaque mask) is not worth a warning.
-                    if (unmatched < 3 && now - started >= 0.6f)
-                    {
-                        unmatched++;
-                        core.Logger.LogWarning("Smoke at ({X:F0} {Y:F0} {Z:F0}) not used this tick: its volume data failed the {Check} check (start {Start:F3}, now {Now:F3}).", detonation.X, detonation.Y, detonation.Z, SmokeSnapshotReader.LastMismatch, started, now);
-                    }
-
+                    Unmatched(new Vector3(detonation.X, detonation.Y, detonation.Z), started);
                     continue;
                 }
 
@@ -150,6 +133,35 @@ internal sealed partial class SmokeManager
             }
         }
         catch (Exception e) { Disable(e.Message); }
+    }
+
+    // The schema anchors are compared with the volume's place once, at the first smoke. False when smoke is turned off.
+    private bool LayoutHolds(CSmokeGrenadeProjectile entity, int volumeOffset)
+    {
+        if (layout != 0)
+            return true;
+
+        layout = SmokeCompatibility.LayoutMatches(entity, volumeOffset, out string detail) ? 1 : -1;
+
+        if (layout < 0)
+        {
+            Disable($"smoke layout moved: {detail}");
+            return false;
+        }
+
+        core.Logger.LogInformation("Smoke layout matches this CS2 build: {Detail}.", detail);
+        return true;
+    }
+
+    // Below 0.6 s a smoke's AgeScale is 0, so it could not block anything yet; its first tick (density still empty beside
+    // the opaque mask) is not worth a warning.
+    private void Unmatched(Vector3 at, float started)
+    {
+        if (unmatched >= 3 || now - started < 0.6f)
+            return;
+
+        unmatched++;
+        core.Logger.LogWarning("Smoke at ({X:F0} {Y:F0} {Z:F0}) not used this tick: its volume data failed the {Check} check (start {Start:F3}, now {Now:F3}).", at.X, at.Y, at.Z, SmokeSnapshotReader.LastMismatch, started, now);
     }
 
     private void Disable(string reason)

@@ -23,6 +23,11 @@ internal sealed class SmokeVolume
     // Empty when no cell is above 0.1 (OccupiedMin > OccupiedMax).
     public Vector3 OccupiedMin;
     public Vector3 OccupiedMax;
+
+    // For the sight tree: boxes in which every cell stops a line by itself (SmokeWalls), low x y z and high x y z each,
+    // and whether they were drawn from the cells as they are now.
+    public readonly float[] Boxes = new float[24];
+    public bool Measured;
 }
 
 internal static class SmokeOcclusion
@@ -73,6 +78,15 @@ internal static class SmokeOcclusion
             if (cell > 0.1f)
                 blocks[i >> 12] |= 1UL << ((i >> 6) & 63);
         }
+
+        Bound(volume);
+    }
+
+    // Fork (speed): the box around the volume's occupied blocks.
+    public static void Bound(SmokeVolume volume)
+    {
+        var blocks = volume.Blocks;
+        volume.Measured = false;
 
         // Block b (Morton index >> 6) covers cells 4 * (bx, by, bz) to + 3, its coordinates interleaved in b's 9 bits.
         int lowX = 8, lowY = 8, lowZ = 8, highX = -1, highY = -1, highZ = -1;
@@ -157,7 +171,9 @@ internal static class SmokeOcclusion
     private static float Smooth(float x) { x = Math.Clamp(x, 0, 1); return x * x * (3 - 2 * x); }
     public static float AgeScale(float age) => Smooth((age - 0.6f) / 1.4f) * Smooth((21.5f - age) / 5);
 
-    public static bool ClearedByExplosion(SmokeVolume volume, Vector3 center, float time, float now) => time >= volume.StartTime && now >= time && now - time <= 3 && Vector3.DistanceSquared(center, Vector3.Clamp(center, volume.Center - new Vector3(320), volume.Center + new Vector3(320))) <= 10000;
+    public static bool ClearedByExplosion(SmokeVolume volume, Vector3 center, float time, float now) => ClearedByExplosion(volume.Center, volume.StartTime, center, time, now);
+
+    public static bool ClearedByExplosion(Vector3 smoke, float started, Vector3 center, float time, float now) => time >= started && now >= time && now - time <= 3 && Vector3.DistanceSquared(center, Vector3.Clamp(center, smoke - new Vector3(320), smoke + new Vector3(320))) <= 10000;
 
     public static bool Clip(Vector3 center, Vector3 origin, Vector3 direction, out float entry, out float exit)
     {

@@ -28,7 +28,7 @@ internal static class SightWarmUp
         CompileAll(token);
 
         using var moving = new MovingWalls { Stops = static (_, _) => MovingWalls.Passed };
-        using var smokes = new SmokeWalls();
+        var smokes = new SmokeWalls();
         using var field = new SightField(tree, Players, new SightSettings(), moving) { Smokes = smokes };
         var random = new Random(1);
         var players = new PlayerState[Players];

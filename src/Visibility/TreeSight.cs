@@ -24,25 +24,34 @@ internal sealed partial class TreeSight : IDisposable
     private readonly EngineLines engine;
     private readonly MovingWalls moving;
     private readonly Things things;
+    private readonly SmokeManager smoke;
+    private readonly SmokeWalls smokes = new();
     private PlayerSnapshot?[] players = [];
     private int now;
     private readonly float[] delays = new float[Slots];
     private readonly bool[] delayKnown = new bool[Slots];
 
     /// <summary>Makes the state for a tree.</summary>
-    public TreeSight(ISwiftlyCore core, Config settings, SightTree tree)
+    public TreeSight(ISwiftlyCore core, Config settings, SightTree tree, SmokeManager smoke)
     {
         this.core = core;
         this.settings = settings;
         this.tree = tree;
+        this.smoke = smoke;
         engine = new EngineLines(core);
         moving = new MovingWalls { Stops = Stops };
         things = new Things(core, moving);
-        lines = new SightField(tree, Slots, new SightSettings(settings.BoundsPadding, settings.CornerPrediction ? settings.CornerPredictionSeconds : 0, settings.CornerMaxDistance), moving);
+        lines = new SightField(tree, Slots, new SightSettings(settings.BoundsPadding, settings.CornerPrediction ? settings.CornerPredictionSeconds : 0, settings.CornerMaxDistance), moving) { Smokes = settings.SmokeOcclusion ? smokes : null };
     }
 
     /// <summary>What this tick has cost so far.</summary>
     public SightCounts Counts => lines.Counts;
+
+    /// <summary>Doors, props and the like that are followed.</summary>
+    public int Things => things.Count;
+
+    /// <summary>Those of them large enough to have a box.</summary>
+    public int Boxes => moving.Count;
 
     /// <summary>Takes in the players of a new tick.</summary>
     public void BeginTick(int tick, PlayerSnapshot?[] frame)
@@ -52,6 +61,7 @@ internal sealed partial class TreeSight : IDisposable
         engine.BeginTick();
         moving.BeginTick();
         things.BeginTick(tick);
+        smoke.Follow(tick, things.Smokes, smokes);
         lines.BeginTick();
 
         for (int slot = 0; slot < Slots; slot++)

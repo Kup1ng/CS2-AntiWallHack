@@ -8,8 +8,8 @@ public sealed unsafe class SmokeWallsTests
     [Theory, InlineData(0), InlineData(3), InlineData(12)]
     public void Hides_exactly_when_the_plugins_walk_stops_every_line(int holes)
     {
-        using var smokes = new SmokeWalls { Allowed = int.MaxValue };
-        using var plain = new SmokeWalls { Allowed = int.MaxValue };
+        var smokes = new SmokeWalls { Allowed = int.MaxValue };
+        var plain = new SmokeWalls { Allowed = int.MaxValue };
         using var points = new BodyPoints(1);
         var random = new Random(holes);
         int hidden = 0, shown = 0;
@@ -58,7 +58,7 @@ public sealed unsafe class SmokeWallsTests
     [Fact]
     public void Past_its_allowance_smoke_hides_nobody()
     {
-        using var smokes = new SmokeWalls { Allowed = 0 };
+        var smokes = new SmokeWalls { Allowed = 0 };
         smokes.Add(MadeSmoke.At(Vector3.Zero, 1));
         Assert.False(smokes.Stops(new(-400, 0, 64), new(400, 0, 64), 0));
     }

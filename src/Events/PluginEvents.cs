@@ -176,6 +176,7 @@ public sealed partial class Plugin
     // Both loaders go to the new map together. The filter lets go of the old tree first: the loader frees its memory.
     private void ChangeMap(string identity)
     {
+        lineTest = null;
         visibility?.UseTree(null);
         sights?.ChangeMap(identity);
         maps?.ChangeMap(identity);
@@ -304,6 +305,8 @@ public sealed partial class Plugin
             Perf.EndTick(Core.Logger);
 
         compare?.Tick();
+        SmokeWatch.Current?.Tick();
+        TickLineTest();
 
         long started = Perf.Start();
         TickGame();
