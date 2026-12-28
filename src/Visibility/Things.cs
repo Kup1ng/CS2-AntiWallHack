@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using AntiWallHack.Sight;
 using SwiftlyS2.Shared;
 using SwiftlyS2.Shared.Events;
@@ -11,8 +12,9 @@ namespace AntiWallHack;
 /// <summary>
 /// Keeps the box of everything in the game that can stand in a line of sight and is not part of the map: doors, breakable
 /// things, brushes that move, large props. The list follows the engine's own events, so nothing is searched for; of what
-/// is on it a few are read again on each tick, and those that moved lately on every tick. A box in the wrong place hides
-/// nobody (see <see cref="MovingWalls"/>), it only leaves a player shown whom the door hides.
+/// is on it a few are read again on each tick, and on every tick those that moved lately and those whose shape is known and
+/// may be a wall. A box in the wrong place hides nobody (see <see cref="MovingWalls"/>), it only leaves a player shown whom
+/// the door hides.
 /// </summary>
 internal sealed class Things : IDisposable
 {
@@ -27,10 +29,22 @@ internal sealed class Things : IDisposable
         public required CCollisionProperty Collision;
         public required CGameSceneNode Node;
         public nint Address;
+        public ThingShape? Shape;
+        public CModelState? Model;
+        public Looks Looks;
+        public int Changes;
         public Vector3 Origin, Turn, Mins, Maxs;
+        public float Scale;
         public bool Solid;
         public int Box = -1, MovingUntil, SleptAt;
     }
+
+    // What a thing is made of just now. A door that is shot at loses parts of itself without moving: it is given another model,
+    // or parts of its model are switched off, and its health is less.
+    private readonly record struct Looks(nint Model, ulong Parts, int Health);
+
+    // A thing that has changed so often is asked about line by line instead of being learnt once more.
+    private const int MostChanges = 3;
 
     private readonly ISwiftlyCore core;
     private readonly MovingWalls walls;
@@ -38,6 +52,7 @@ internal sealed class Things : IDisposable
     private readonly Dictionary<nint, Thing> known = new(512);
     private readonly Dictionary<nint, int> boxes = new(512);
     private readonly List<CEntityInstance> waiting = new(512);
+    private readonly Dictionary<(string Model, Looks Looks, float Scale, Vector3 Mins, Vector3 Maxs), ThingShape> shapes = [];
     private readonly EventDelegates.OnEntitySpawned spawned;
     private readonly EventDelegates.OnEntityDeleted deleted;
     private int next;
@@ -47,6 +62,9 @@ internal sealed class Things : IDisposable
 
     /// <summary>Things followed.</summary>
     public int Count => things.Count;
+
+    /// <summary>New ones not yet looked at.</summary>
+    public int Waiting => waiting.Count;
 
     /// <summary>Starts following the game's things; everything there already is taken in over the next ticks.</summary>
     public Things(ISwiftlyCore core, MovingWalls walls)
@@ -78,8 +96,8 @@ internal sealed class Things : IDisposable
             waiting.Add(entity);
     }
 
-    /// <summary>Brings the boxes up to date for a tick.</summary>
-    public void BeginTick(int tick)
+    /// <summary>Looks at some of the new ones. On every tick of the game, also between two rounds, when most of them come.</summary>
+    public void TakeIn(int tick)
     {
         for (int i = Math.Min(NewPerTick, waiting.Count); i > 0; i--)
         {
@@ -87,9 +105,13 @@ internal sealed class Things : IDisposable
             waiting.RemoveAt(waiting.Count - 1);
             Follow(entity, tick);
         }
+    }
 
+    /// <summary>Brings the boxes up to date for a tick.</summary>
+    public void BeginTick(int tick)
+    {
         for (int i = 0; i < things.Count; i++)
-            if (things[i].MovingUntil > tick)
+            if (things[i].MovingUntil > tick || (things[i].Box >= 0 && walls.Watched(things[i].Box)))
                 Read(things[i], tick);
 
         for (int i = Math.Min(things.Count, 8 + things.Count / 64); i > 0 && things.Count > 0; i--)
@@ -113,15 +135,56 @@ internal sealed class Things : IDisposable
         if (model.Collision is not { } collision || model.CBodyComponent?.SceneNode is not { } node)
             return;
 
-        var thing = new Thing { Entity = entity, Collision = collision, Node = node, Address = entity.Address };
+        var thing = new Thing { Entity = entity, Collision = collision, Node = node, Address = entity.Address, Scale = node.AbsScale };
+        thing.Model = model.GetSkeletonInstance()?.ModelState;
+        thing.Looks = Look(thing);
+        thing.Shape = ShapeOf(model, thing);
         known[thing.Address] = thing;
         things.Add(thing);
         Read(thing, tick);
         thing.MovingUntil = 0;
     }
 
+    // One shape for all things of a model. A prop that plays animations moves its parts while it stands where it is, so it is
+    // always asked about; the doors among them turn as a whole.
+    private ThingShape? ShapeOf(CBaseModelEntity entity, Thing thing)
+    {
+        if (entity is CDynamicProp and not CBasePropDoor)
+            return null;
+
+        if (thing.Model?.ModelName is not { Length: > 0 } model)
+            return new ThingShape();
+
+        var key = (model, thing.Looks, thing.Scale, Plain(thing.Collision.Mins), Plain(thing.Collision.Maxs));
+
+        if (!shapes.TryGetValue(key, out var shape))
+            shapes[key] = shape = new ThingShape();
+
+        return shape;
+    }
+
+    private static Looks Look(Thing thing)
+    {
+        int health = ((CBaseEntity)thing.Entity).Health;
+        return thing.Model is { } model ? new(Unsafe.As<CStrongHandle<InfoForResourceTypeCModel>, nint>(ref model.Model), model.MeshGroupMask, health) : new(0, 0, health);
+    }
+
+    // What is known of a thing holds for what it was made of then.
+    private void Renew(Thing thing)
+    {
+        if (thing.Shape == null || Look(thing) is var looks && looks == thing.Looks)
+            return;
+
+        thing.Looks = looks;
+        thing.Shape = ++thing.Changes < MostChanges ? new ThingShape() : null;
+
+        if (thing.Box >= 0)
+            walls.Renew(thing.Box, thing.Shape);
+    }
+
     private void Read(Thing thing, int tick)
     {
+        Renew(thing);
         var origin = Plain(thing.Node.AbsOrigin);
         QAngle angles = thing.Node.AbsRotation;
         var turn = new Vector3(angles.Pitch, angles.Yaw, angles.Roll);
@@ -134,9 +197,14 @@ internal sealed class Things : IDisposable
             return;
         }
 
+        // Another hull than the one its shape was looked up by: what is known of that one says nothing about this one.
+        if (thing.Shape != null && thing.Box >= 0 && (mins != thing.Mins || maxs != thing.Maxs))
+            walls.Renew(thing.Box, thing.Shape = ++thing.Changes < MostChanges ? new ThingShape() : null);
+
         (thing.Origin, thing.Turn, thing.Mins, thing.Maxs, thing.Solid) = (origin, turn, mins, maxs, solid);
         thing.MovingUntil = tick + Moving;
-        var (min, max) = World(origin, angles, mins, maxs);
+        var pose = Stands(origin, angles, mins, maxs);
+        var (min, max) = pose.World();
 
         if (!solid || !MovingWalls.Fits(min, max))
         {
@@ -144,9 +212,9 @@ internal sealed class Things : IDisposable
         }
         else if (thing.Box >= 0)
         {
-            walls.Move(thing.Box, min, max);
+            walls.Move(thing.Box, in pose);
         }
-        else if ((thing.Box = walls.Add(min, max)) >= 0)
+        else if ((thing.Box = walls.Add(in pose, thing.Shape)) >= 0)
         {
             boxes[thing.Address] = thing.Box;
         }
@@ -161,14 +229,10 @@ internal sealed class Things : IDisposable
             walls.Wake(thing.Box);
     }
 
-    // The box around the turned hull, a unit wider on every side.
-    private static (Vector3 Min, Vector3 Max) World(Vector3 origin, QAngle angles, Vector3 mins, Vector3 maxs)
+    private static Pose Stands(Vector3 origin, QAngle angles, Vector3 mins, Vector3 maxs)
     {
         angles.ToDirectionVectors(out var forward, out var right, out var up);
-        Vector3 x = Plain(forward), y = -Plain(right), z = Plain(up), middle = (mins + maxs) / 2, half = (maxs - mins) / 2;
-        var at = origin + x * middle.X + y * middle.Y + z * middle.Z;
-        var reach = Vector3.Abs(x) * half.X + Vector3.Abs(y) * half.Y + Vector3.Abs(z) * half.Z + Vector3.One;
-        return (at - reach, at + reach);
+        return new Pose(origin, Plain(forward), -Plain(right), Plain(up), mins, maxs);
     }
 
     private void Drop(nint address)

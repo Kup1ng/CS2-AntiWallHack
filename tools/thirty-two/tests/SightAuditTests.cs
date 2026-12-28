@@ -52,19 +52,19 @@ public sealed class SightAuditTests
         field.Set(0, World.Stand(new(-200, -300, 0)));
         field.Set(1, World.Stand(new(200, -300, 0)));
         field.Set(2, World.Stand(new(-200, 300, 0)));
-        Assert.False(field.Sample(0, out _, out _, out _, out _));
+        Assert.False(field.Sample(0, out _, out _, out _, out _, out _));
         Assert.Equal(SightAnswer.Stopped, field.Look(0, 1));
         Assert.Equal(SightAnswer.Clear, field.Look(0, 2));
 
         for (int i = 0; i < 50; i++)
         {
-            Assert.True(field.Sample(0, out int target, out var from, out var to, out int face));
-            Assert.Equal(1, target);
+            Assert.True(field.Sample(0, out int target, out int start, out var from, out var to, out int face));
+            Assert.Equal((1, 0), (target, start));
             Assert.True(from.X < 0 && to.X > 10 && face >= 0);
         }
 
         // Nothing is kept for the next tick.
         field.BeginTick();
-        Assert.False(field.Sample(0, out _, out _, out _, out _));
+        Assert.False(field.Sample(0, out _, out _, out _, out _, out _));
     }
 }

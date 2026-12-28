@@ -5,7 +5,7 @@ using Microsoft.Extensions.Logging;
 namespace AntiWallHack;
 
 // The live audit: on every tick one line that the tree says a wall stops is asked of the engine too, of another viewer
-// each time. It costs one trace of the engine a tick.
+// each time, and one that the known shape of a door or a crate stops. It costs one or two traces of the engine a tick.
 internal sealed partial class TreeSight
 {
     // A viewer whose eye is inside something solid sees everybody for so long: the engine answers nothing useful there,
@@ -14,10 +14,13 @@ internal sealed partial class TreeSight
 
     private readonly SightAudit audit = new();
     private readonly int[] shownUntil = new int[Slots];
-    private int audited;
+    private int audited, thingsAudited, thingsRefused;
 
     /// <summary>Lines the live audit has compared with the engine on this map, and those of them the engine let through.</summary>
     public (int Asked, int Against) Audited => (audit.Asked, audit.Against);
+
+    /// <summary>The same for the known shapes of doors and crates: lines compared, and shapes given up because the engine let one through.</summary>
+    public (int Asked, int Refused) ThingsAudited => (thingsAudited, thingsRefused);
 
     /// <summary>Why this tree must not be used any more; null while it may.</summary>
     public string? Fault { get; private set; }
@@ -30,18 +33,37 @@ internal sealed partial class TreeSight
         {
             audited = (audited + 1) % Slots;
 
-            if (players[audited] is not { } viewer || !lines.Sample(audited, out int target, out var from, out var to, out int face))
+            if (players[audited] is not { } viewer || !lines.Sample(audited, out int target, out int start, out var from, out var to, out int face))
                 continue;
 
             engine.Between(viewer, players[target]);
-            Judge(engine.Ask(from, to), from, to, face);
+            Judge(engine.Ask(from, to), start, from, to, face);
             break;
         }
 
+        AuditThing();
         Perf.Stop(PerfSection.TreeAudit, started);
     }
 
-    private void Judge(EngineAnswer answer, Vector3 from, Vector3 to, int face)
+    // A shape that changed without its thing moving (a part of it broke off) shows here on the tick it first matters.
+    private void AuditThing()
+    {
+        if (!lines.SampleThing(out int viewer, out int target, out var from, out var to, out int piece))
+            return;
+
+        engine.Between(players[viewer], players[target]);
+        var answer = engine.Ask(from, to);
+        thingsAudited += answer == EngineAnswer.Unsure ? 0 : 1;
+
+        if (answer != EngineAnswer.Clear)
+            return;
+
+        thingsRefused++;
+        moving.Refuse(piece);
+        core.Logger.LogInformation("[AntiWallHack] The engine lets a line through a door or prop that was found to stop it: from {From} to {To}. Things of this kind are asked about line by line from now on.", Place(from), Place(to));
+    }
+
+    private void Judge(EngineAnswer answer, int start, Vector3 from, Vector3 to, int face)
     {
         if (answer == EngineAnswer.Stopped)
         {
@@ -51,7 +73,9 @@ internal sealed partial class TreeSight
 
         if (answer == EngineAnswer.Unsure)
         {
-            if (engine.Inside)
+            // Only the eye itself counts. Where the eye may soon be can lie inside a prop without the viewer being in it, and
+            // whoever found such a place would see everybody.
+            if (engine.Inside && start == 0)
                 shownUntil[audited] = now + BlindTicks;
 
             return;

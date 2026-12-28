@@ -3,61 +3,6 @@ using System.Runtime.CompilerServices;
 
 namespace AntiWallHack.Sight;
 
-/// <summary>One player as the engine had it this tick.</summary>
-/// <param name="Origin">The feet.</param>
-/// <param name="Eye">The eye.</param>
-/// <param name="Mins">The collision hull's low corner, relative to the feet.</param>
-/// <param name="Maxs">The collision hull's high corner, relative to the feet.</param>
-/// <param name="Velocity">Units per second.</param>
-/// <param name="Forward">The unit view direction.</param>
-/// <param name="Yaw">The view's yaw in degrees.</param>
-/// <param name="Buttons">The movement buttons held.</param>
-/// <param name="Rise">How much higher the eye comes when a ducked player stands up; 0 for one who stands.</param>
-/// <param name="Delay">Seconds the player's own screen may be ahead of the server beyond the usual (a slow connection).</param>
-public readonly record struct PlayerState(Vector3 Origin, Vector3 Eye, Vector3 Mins, Vector3 Maxs, Vector3 Velocity, Vector3 Forward, float Yaw, ulong Buttons, float Rise = 0, float Delay = 0);
-
-/// <summary>The settings of the plugin that decide what is in sight.</summary>
-/// <param name="Padding">BoundsPadding.</param>
-/// <param name="LeadSeconds">CornerPredictionSeconds.</param>
-/// <param name="LeadDistance">CornerMaxDistance.</param>
-/// <param name="SideLead">Also try the target where it will soon be (new; only ever shows earlier).</param>
-public readonly record struct SightSettings(float Padding = 28, float LeadSeconds = 0.2f, float LeadDistance = 48, bool SideLead = true);
-
-/// <summary>What a tick found out about a pair.</summary>
-public enum SightAnswer
-{
-    /// <summary>A line arrives: show the target, and keep showing it for the grace time.</summary>
-    Clear,
-
-    /// <summary>Every line ends at a wall: withhold the target once its grace time is over.</summary>
-    Stopped,
-
-    /// <summary>The tick's allowance ran out before the answer: to be treated as clear, because in doubt a target is shown.</summary>
-    Undecided,
-}
-
-/// <summary>Counts of what one tick cost.</summary>
-public struct SightCounts
-{
-    /// <summary>Pairs asked about.</summary>
-    public int Pairs;
-
-    /// <summary>Pairs found hidden.</summary>
-    public int Hidden;
-
-    /// <summary>Walks of the tree.</summary>
-    public int Walks;
-
-    /// <summary>Remembered faces tried.</summary>
-    public int Covers;
-
-    /// <summary>Pairs hidden by smoke alone.</summary>
-    public int InSmoke;
-
-    /// <summary>Pairs left undecided because the tick's walks or its engine lines were used up.</summary>
-    public int Undecided;
-}
-
 /// <summary>
 /// Decides, from one tick's positions, whether any line from a viewer's eye (now, where it will soon be, and for a ducked
 /// or far-away viewer where it may be on that player's own screen already) reaches any point of a target. Stopped means that a wall stopped every single line of this very tick; nothing is carried over from
@@ -91,15 +36,21 @@ public sealed unsafe class SightField : IDisposable
 
     // For the live audit: of each viewer's targets hidden by walls on this tick one at random, and how many there were.
     private readonly (int Target, int Of)[] stopped;
+    private (int Viewer, int Target, Vector3 From, Vector3 To, int Piece, int Of) behind;
     private uint dice = 2463534242;
 
     /// <summary>
     /// Walks of the tree allowed in one tick; a pair that would need more is undecided. An ordinary tick of 32 players
-    /// all against all takes 300 to 1,650, by the map. Only when everybody is put somewhere else at once (a round
-    /// starts) does nothing remembered help, and then the next ticks finish what this one began, because the walls it
-    /// did find are kept.
+    /// all against all takes 300 to 1,650, by the map.
     /// </summary>
-    public int WalksAllowed { get; init; } = 3000;
+    public int WalksAllowed { get; init; } = 2200;
+
+    /// <summary>
+    /// How many of them pairs may take that nothing is known about yet. When a round starts everybody is put somewhere else
+    /// at once and nothing remembered helps: these are spread over the first ticks, each of which goes on where the one
+    /// before stopped, because the walls it did find are kept.
+    /// </summary>
+    public int FirstWalksAllowed { get; init; } = 1000;
 
     /// <summary>This tick's smokes; null when smoke hides nobody. The owner of the field fills it.</summary>
     internal SmokeWalls? Smokes { get; init; }
@@ -133,6 +84,7 @@ public sealed unsafe class SightField : IDisposable
     public void BeginTick()
     {
         counts = default;
+        behind = default;
         points.Turn();
         Array.Clear(stopped);
     }
@@ -140,17 +92,14 @@ public sealed unsafe class SightField : IDisposable
     /// <summary>Takes in one player's state of this tick.</summary>
     public void Set(int player, in PlayerState state)
     {
-        // The plugin's PrepareViewer with the tree in place of the engine's trace. A thing the tree does not know (a
-        // closed door) leaves the lead longer than the engine would, which can only show more.
+        // The plugin's PrepareViewer with the tree in place of the engine's trace. Where a door or a crate stands in the
+        // way the engine is asked too: nobody gets to look from behind a shut door by running at it.
         var wanted = CornerPrediction.Lead(state.Velocity, state.Yaw, state.Buttons, settings.LeadSeconds, settings.LeadDistance);
         float length = wanted.Length();
         var lead = Vector3.Zero;
 
         if (length > 0.01f && CornerPrediction.Finite(state.Eye + wanted))
-        {
-            counts.Walks++;
-            lead = wanted * CornerPrediction.ClipScale(length, tree.Fraction(state.Eye, state.Eye + wanted), false);
-        }
+            lead = wanted * Free(state.Eye, wanted);
 
         leads[player] = lead;
         many[player] = 0;
@@ -164,11 +113,7 @@ public sealed unsafe class SightField : IDisposable
             var further = lead + state.Velocity * state.Delay + new Vector3(0, 0, state.Rise);
 
             if (Vector3.DistanceSquared(further, lead) > Worth * Worth && CornerPrediction.Finite(state.Eye + further))
-            {
-                counts.Walks++;
-                float clear = CornerPrediction.ClipScale(further.Length(), tree.Fraction(state.Eye, state.Eye + further), false);
-                AddStart(player, state.Eye + further * clear, settings.LeadSeconds + state.Delay);
-            }
+                AddStart(player, state.Eye + further * Free(state.Eye, further), settings.LeadSeconds + state.Delay);
         }
 
         // Further than any run in one tick: nothing this player's pairs remember is of use any more.
@@ -177,6 +122,14 @@ public sealed unsafe class SightField : IDisposable
 
         places[player] = state.Origin;
         points.Set(player, new Body(state.Origin, state.Eye, state.Mins, state.Maxs, state.Forward, lead), settings.Padding, settings.SideLead);
+    }
+
+    // How much of a way from an eye is free of walls and things, two units short of what ends it.
+    private float Free(Vector3 eye, Vector3 way)
+    {
+        counts.Walks++;
+        float fraction = tree.Fraction(eye, eye + way);
+        return CornerPrediction.ClipScale(way.Length(), moving?.Cut(eye, eye + way, fraction) ?? fraction, false);
     }
 
     private void AddStart(int player, Vector3 at, float seconds)
@@ -194,15 +147,18 @@ public sealed unsafe class SightField : IDisposable
         float* to = points.Of(target);
         int count = points.Count(target);
         int ways = many[viewer];
-        ref int clear = ref PairWalls.ClearLine(pair);
+        ref int clear = ref PairWalls.ClearLine(pair), thing = ref PairWalls.Thing(pair);
 
         // A player who was in sight mostly still is, along the same line.
         if (clear != 0)
         {
             int point = (clear - 1) % StartAt, start = (clear - 1) % TurnAt / StartAt, turn = (clear - 1) / TurnAt;
 
-            if (start < ways && points.Again(target, point, turn, out var at) && Reaches(Start(viewer, start), at, out _, out bool untold))
+            if (start < ways && points.Again(target, point, turn, out var at) && Reaches(Start(viewer, start), at, out _, out _, out bool untold))
+            {
+                PairWalls.Settled(pair) = 1;
                 return untold ? Undecided() : PastSmoke(viewer, target, Start(viewer, start), at, pair);
+            }
 
             clear = 0;
         }
@@ -212,6 +168,7 @@ public sealed unsafe class SightField : IDisposable
         if (PairWalls.Blank(pair) && Near(recent.Viewer, viewer) && Near(recent.Target, target))
             PairWalls.Copy(walls.Of(walls.Number(recent.Viewer, recent.Target)), pair);
 
+        bool first = PairWalls.Settled(pair) == 0;
         PairWalls.Fade(pair);
         PairWalls.FromEye* seen = stackalloc PairWalls.FromEye[PairWalls.Places / 8];
         int* order = stackalloc int[PairWalls.Places];
@@ -241,29 +198,44 @@ public sealed unsafe class SightField : IDisposable
                     break;
             }
 
+            // The door or crate that stood between them the last time, when it still stands there.
+            if (thing != 0 && !left.None)
+                Behind(viewer, target, thing - 1, eye, to, count, ref left);
+
             while (!left.None)
             {
                 int point = left.Next;
 
-                if (counts.Walks >= WalksAllowed)
+                if (counts.Walks >= WalksAllowed || (first && counts.FirstWalks >= FirstWalksAllowed))
                     return Undecided();
+
+                counts.FirstWalks += first ? 1 : 0;
 
                 var end = new Vector3(to[point], to[BodyPoints.Room + point], to[2 * BodyPoints.Room + point]);
 
-                if (Reaches(eye, end, out int face, out bool untold))
+                if (Reaches(eye, end, out int face, out int piece, out bool untold))
                 {
                     if (untold)
                         return Undecided();
 
+                    PairWalls.Settled(pair) = 1;
                     clear = 1 + point + StartAt * start + TurnAt * points.Now;
                     return PastSmoke(viewer, target, eye, end, pair);
                 }
 
                 left.Drop(point);
 
-                // Stopped by something the engine moves: there is no face to remember.
+                // Stopped by something the engine moves: there is no face to remember, but the piece of a thing may be known.
                 if (face < 0)
+                {
+                    if (piece >= 0)
+                    {
+                        thing = 1 + piece;
+                        Behind(viewer, target, piece, eye, to, count, ref left);
+                    }
+
                     continue;
+                }
 
                 int place = PairWalls.Keep(pair, tree.Wall(face));
                 seen[place >> 3].Prepare(pair, place >> 3, eye);
@@ -272,6 +244,7 @@ public sealed unsafe class SightField : IDisposable
             }
         }
 
+        PairWalls.Settled(pair) = 1;
         recent = (viewer, target);
         counts.Hidden++;
 
@@ -281,19 +254,49 @@ public sealed unsafe class SightField : IDisposable
         return SightAnswer.Stopped;
     }
 
+    // Takes the points out that a piece of a thing hides, and now and then notes one of them for the audit.
+    private void Behind(int viewer, int target, int piece, Vector3 eye, float* to, int count, ref PointSet left)
+    {
+        var before = left;
+        counts.Covers++;
+
+        if (moving!.Cover(piece, eye, to, count, ref left) == 0 || Roll(++behind.Of) != 0)
+            return;
+
+        // Any of them, not always the first.
+        int point = Roll(count);
+
+        while (!before.Has(point) || left.Has(point))
+            point = point + 1 < count ? point + 1 : 0;
+
+        behind = (viewer, target, eye, points.At(target, point), piece, behind.Of);
+    }
+
+    /// <summary>
+    /// One line at random of those that known pieces of doors and crates stopped on this tick, for the live audit; false when
+    /// there was none.
+    /// </summary>
+    public bool SampleThing(out int viewer, out int target, out Vector3 from, out Vector3 to, out int piece)
+    {
+        (viewer, target, from, to, piece, int of) = behind;
+        return of > 0;
+    }
+
     /// <summary>
     /// One line at random of those that hid a target of this viewer on this tick, for the live audit: the tree says that
-    /// <paramref name="face"/> stops it. False when the viewer has no such target or a moving thing stops the line.
+    /// <paramref name="face"/> stops it. <paramref name="start"/> is 0 when it leaves from the eye itself and not from where
+    /// the eye may soon be. False when the viewer has no such target or a moving thing stops the line.
     /// </summary>
-    public bool Sample(int viewer, out int target, out Vector3 from, out Vector3 to, out int face)
+    public bool Sample(int viewer, out int target, out int start, out Vector3 from, out Vector3 to, out int face)
     {
-        (target, face) = (stopped[viewer].Target, -1);
+        (target, start, face) = (stopped[viewer].Target, 0, -1);
         (from, to) = (default, default);
 
         if (stopped[viewer].Of == 0)
             return false;
 
-        from = Start(viewer, Roll(many[viewer]));
+        start = Roll(many[viewer]);
+        from = Start(viewer, start);
         to = points.At(target, Roll(points.Count(target)));
         face = tree.Blocker(from, to);
         return face >= 0;
@@ -335,14 +338,14 @@ public sealed unsafe class SightField : IDisposable
 
     private Vector3 Start(int viewer, int start) => starts[viewer * Starts + start];
 
-    // Whether the line arrives; when it does not, the face that stopped it (-1: not one of the map's). Untold: the map
-    // lets it through, and the engine could not be asked about the thing it touches.
-    private bool Reaches(Vector3 eye, Vector3 end, out int face, out bool untold)
+    // Whether the line arrives; when it does not, the face that stopped it (-1: not one of the map's) or the known piece of
+    // a thing (-1: none). Untold: the map lets it through, and the engine could not be asked about the thing it touches.
+    private bool Reaches(Vector3 eye, Vector3 end, out int face, out int piece, out bool untold)
     {
         counts.Walks++;
-        untold = false;
+        (piece, untold) = (-1, false);
         face = tree.Blocker(eye, end);
-        return face < 0 && (moving == null || !moving.Stop(eye, end, out untold));
+        return face < 0 && (moving == null || !moving.Stop(eye, end, out piece, out untold));
     }
 
     private SightAnswer Undecided()

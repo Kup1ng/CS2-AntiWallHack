@@ -8,9 +8,14 @@ namespace AntiWallHack.Sight;
 /// What can stop a line of sight but is not part of the map's static collision: doors, breakable things, moving brushes,
 /// props of the game. They are kept as boxes that whoever owns this moves along with them. A line the static map leaves
 /// clear is clear for certain when it touches none of these boxes; only a line that does is worth asking the engine
-/// about. A box in the wrong place therefore never hides anybody: the engine has the last word on every line.
+/// about. A box in the wrong place therefore never hides anybody.
 /// </summary>
-public sealed unsafe class MovingWalls : IDisposable
+/// <remarks>
+/// A shut door with a team on each side of it would need thousands of the engine's lines on every tick. So the engine is
+/// asked once what the thing stops (<see cref="ThingShape"/>), and while it stands still those parts of it are walls like
+/// any other (MovingWalls.Known.cs). The engine keeps the last word on everything else, and on one line a tick of these.
+/// </remarks>
+public sealed unsafe partial class MovingWalls : IDisposable
 {
     /// <summary>A thing narrower than this in two directions is left out: what it alone hides is shown.</summary>
     public const float Least = 32;
@@ -33,7 +38,7 @@ public sealed unsafe class MovingWalls : IDisposable
 
     // Blocks of eight boxes: low x, y, z, then high x, y, z.
     private readonly float* store = (float*)NativeMemory.AlignedAlloc(Room / 8 * 48 * 4, 64);
-    private readonly (Vector3 Min, Vector3 Max)[] bounds = new (Vector3, Vector3)[Room];
+    private readonly Pose[] poses = new Pose[Room];
     private readonly int[] patience = new int[Room];
     private readonly bool[] used = new bool[Room];
     private readonly Stack<int> free = new(Room);
@@ -42,8 +47,8 @@ public sealed unsafe class MovingWalls : IDisposable
     /// <summary>Boxes held, also those asleep.</summary>
     public int Count { get; private set; }
 
-    /// <summary>Asks the engine what stops this line: a box's number, or one of the three answers above; null when there is no engine.</summary>
-    public Func<Vector3, Vector3, int>? Stops { get; init; }
+    /// <summary>Asks the engine what stops this line, and where; null when there is no engine.</summary>
+    public Func<Vector3, Vector3, Halt>? Stops { get; init; }
 
     /// <summary>The engine's lines allowed in one tick; past it, a line that touches a box is undecided and the player is shown.</summary>
     public int Allowed { get; init; } = 128;
@@ -54,15 +59,24 @@ public sealed unsafe class MovingWalls : IDisposable
     /// <summary>Lines since <see cref="BeginTick"/> that the engine should have been asked about and was not.</summary>
     public int Skipped { get; private set; }
 
-    /// <summary>Starts a tick; the boxes stay.</summary>
-    public void BeginTick() => (Asked, Skipped) = (0, 0);
+    /// <summary>
+    /// Starts a tick, after everything that moved since the last one was told by <see cref="Move"/>; the boxes stay. What
+    /// has stood still for long enough and has a known shape is a wall from here on.
+    /// </summary>
+    public void BeginTick()
+    {
+        (Asked, Skipped) = (0, 0);
+        Settle();
+    }
 
     /// <summary>Forgets all boxes.</summary>
     public void Clear()
     {
-        (Count, top) = (0, 0);
+        (Count, top, learning) = (0, 0, -1);
         free.Clear();
         Array.Clear(used);
+        Array.Clear(placed);
+        Array.Clear(shapes);
     }
 
     /// <summary>Whether a thing of this size is worth a box: large enough in two directions.</summary>
@@ -72,9 +86,16 @@ public sealed unsafe class MovingWalls : IDisposable
         return (size.X >= Least ? 1 : 0) + (size.Y >= Least ? 1 : 0) + (size.Z >= Least ? 1 : 0) >= 2;
     }
 
-    /// <summary>Adds one thing's world box and answers its number, or -1 when it is too small or there is no room.</summary>
-    public int Add(Vector3 min, Vector3 max)
+    /// <summary>Adds a thing that is not turned; see the other one.</summary>
+    public int Add(Vector3 min, Vector3 max) => Add(Pose.Of(min, max));
+
+    /// <summary>Adds a thing and answers its number, or -1 when it is too small or there is no room.</summary>
+    /// <param name="pose">How it stands.</param>
+    /// <param name="shape">Its shape, shared with every other thing of the same kind; null for a thing that is always asked about, because it may change without moving.</param>
+    public int Add(in Pose pose, ThingShape? shape = null)
     {
+        var (min, max) = pose.World();
+
         if (!Fits(min, max) || (free.Count == 0 && top == Room))
             return -1;
 
@@ -89,15 +110,16 @@ public sealed unsafe class MovingWalls : IDisposable
         }
 
         Count++;
-        used[box] = true;
-        Move(box, min, max);
+        (used[box], shapes[box], watched[box], wanted[box]) = (true, shape, false, false);
+        Move(box, in pose);
         return box;
     }
 
-    /// <summary>Puts a box somewhere else, and awake.</summary>
-    public void Move(int box, Vector3 min, Vector3 max)
+    /// <summary>The thing stands otherwise than it did. It is awake, and no wall before it has come to rest.</summary>
+    public void Move(int box, in Pose pose)
     {
-        bounds[box] = (min, max);
+        poses[box] = pose;
+        Unsettle(box);
         Wake(box);
     }
 
@@ -108,7 +130,8 @@ public sealed unsafe class MovingWalls : IDisposable
             return;
 
         patience[box] = Patience;
-        Put(box, bounds[box].Min, bounds[box].Max);
+        var (min, max) = poses[box].World();
+        Put(box, min, max);
     }
 
     /// <summary>Whether the engine let every line through this box, so that it is not asked about for now.</summary>
@@ -120,7 +143,8 @@ public sealed unsafe class MovingWalls : IDisposable
         if (!used[box])
             return;
 
-        used[box] = false;
+        Unsettle(box);
+        (used[box], shapes[box]) = (false, null);
         Count--;
         free.Push(box);
         Put(box, new(float.PositiveInfinity), new(float.NegativeInfinity));
@@ -139,13 +163,35 @@ public sealed unsafe class MovingWalls : IDisposable
 
     /// <summary>
     /// Whether something of these really stops the line. When that was not asked because the tick's allowance is used up,
-    /// the answer is no and <paramref name="unsure"/> says so.
+    /// the answer is no and <paramref name="unsure"/> says so. <paramref name="piece"/> is the part of a thing of known
+    /// shape that stops it (<see cref="Cover"/>), or -1.
     /// </summary>
-    public bool Stop(Vector3 from, Vector3 to, out bool unsure)
+    public bool Stop(Vector3 from, Vector3 to, out int piece, out bool unsure)
     {
-        unsure = false;
+        (piece, unsure) = (-1, false);
 
-        if (Stops == null || !Touches(from, to))
+        if (Stops == null)
+            return false;
+
+        var line = new Line(from, to);
+        bool touched = false;
+
+        for (int block = 0; block < (top + 7) / 8; block++)
+            for (uint hits = line.Meets(store + block * 48); hits != 0; hits &= hits - 1)
+            {
+                int box = block * 8 + BitOperations.TrailingZeroCount(hits);
+
+                if (Behind(box, from, to, out piece))
+                    return true;
+
+                if (!poses[box].Meets(from, to))
+                    continue;
+
+                touched = true;
+                wanted[box] = true;
+            }
+
+        if (!touched)
             return false;
 
         if (Asked >= Allowed)
@@ -156,7 +202,7 @@ public sealed unsafe class MovingWalls : IDisposable
         }
 
         Asked++;
-        int by = Stops(from, to);
+        int by = Stops(from, to).By;
 
         if (by == Passed)
             Blame(from, to);
@@ -166,14 +212,23 @@ public sealed unsafe class MovingWalls : IDisposable
         return by >= 0 || by == Other;
     }
 
-    /// <summary>Whether the line touches a box.</summary>
+    /// <summary>
+    /// How much of the way from an eye to where it may soon be is left when nothing of these may be run through, given how
+    /// much the map leaves. The engine is asked whenever the way touches a box: once or twice for each player beside one,
+    /// whatever is left of the tick's allowance.
+    /// </summary>
+    public float Cut(Vector3 from, Vector3 to, float fraction) =>
+        Stops == null || fraction <= 0 || !Touches(from, to) ? fraction : MathF.Min(fraction, Stops(from, to).Fraction);
+
+    /// <summary>Whether the line touches a thing's own box.</summary>
     public bool Touches(Vector3 from, Vector3 to)
     {
         var line = new Line(from, to);
 
-        for (float* b = store; b < store + (top + 7) / 8 * 48; b += 48)
-            if (line.Meets(b) != 0)
-                return true;
+        for (int block = 0; block < (top + 7) / 8; block++)
+            for (uint hits = line.Meets(store + block * 48); hits != 0; hits &= hits - 1)
+                if (poses[block * 8 + BitOperations.TrailingZeroCount(hits)].Meets(from, to))
+                    return true;
 
         return false;
     }
@@ -188,7 +243,7 @@ public sealed unsafe class MovingWalls : IDisposable
             {
                 int box = block * 8 + BitOperations.TrailingZeroCount(hits);
 
-                if (--patience[box] <= 0)
+                if (poses[box].Meets(from, to) && --patience[box] <= 0)
                     Put(box, new(float.PositiveInfinity), new(float.NegativeInfinity));
             }
     }

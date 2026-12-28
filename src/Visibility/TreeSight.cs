@@ -1,6 +1,7 @@
 using System.Numerics;
 using AntiWallHack.Sight;
 using SwiftlyS2.Shared;
+using SwiftlyS2.Shared.Players;
 
 namespace AntiWallHack;
 
@@ -13,6 +14,10 @@ namespace AntiWallHack;
 internal sealed partial class TreeSight : IDisposable
 {
     private const int Slots = 64;
+
+    // Lines a tick may ask to learn the shape of a door or a prop: of one that stands in somebody's way, of another, and of
+    // any while no round is being played.
+    private const int LearnNeeded = 64, LearnAhead = 16, LearnIdle = 128;
 
     // The eye of a player who stands, the round trip from which a connection is slow, and what it is given for that.
     private const float StandingEye = 64.0625f, SlowRoundTrip = 0.05f, FurtherSeconds = 0.1f;
@@ -55,14 +60,15 @@ internal sealed partial class TreeSight : IDisposable
     /// <summary>Those of them large enough to have a box.</summary>
     public int Boxes => moving.Count;
 
+    /// <summary>Boxes whose known shape is a wall now, those whose shape is still to be learnt, and lines spent on learning.</summary>
+    public (int Walls, int Unknown, long Lines) Shapes => moving.Shapes;
+
     /// <summary>Takes in the players of a new tick.</summary>
     public void BeginTick(int tick, PlayerSnapshot?[] frame)
     {
         long started = Perf.Start();
         (players, now) = (frame, tick);
-        engine.BeginTick();
-        moving.BeginTick();
-        things.BeginTick(tick);
+        FollowThings(tick, LearnNeeded, LearnAhead);
         smoke.Follow(tick, things.Smokes, smokes);
         lines.BeginTick();
 
@@ -71,6 +77,7 @@ internal sealed partial class TreeSight : IDisposable
             if (frame[slot] is not { } player)
                 continue;
 
+            engine.Between(player, null);
             player.Angles.ToDirectionVectors(out var forward, out _, out _);
             lines.Set(slot, new PlayerState(Plain(player.Origin), Plain(player.Eye), Plain(player.Mins), Plain(player.Maxs), Plain(player.Velocity), Plain(forward), player.Angles.Yaw, player.Buttons, Rise(player), Delay(player)));
             var lead = lines.Lead(slot);
@@ -78,6 +85,28 @@ internal sealed partial class TreeSight : IDisposable
         }
 
         Perf.Stop(PerfSection.TreeSet, started);
+    }
+
+    /// <summary>
+    /// A tick of the game, before its pass if there is one: takes in new things, and while nobody is filtered (between two
+    /// rounds, in warm-up) learns their shapes, so that doors hide from a round's first moment on.
+    /// </summary>
+    public void Idle(int tick)
+    {
+        things.TakeIn(tick);
+
+        if (tick - now is 0 or 1 || (things.Waiting == 0 && moving.Shapes.Unknown == 0))
+            return;
+
+        FollowThings(tick, LearnIdle, LearnIdle);
+    }
+
+    private void FollowThings(int tick, int needed, int ahead)
+    {
+        engine.BeginTick();
+        things.BeginTick(tick);
+        moving.BeginTick();
+        moving.Learn(needed, ahead);
     }
 
     // A ducked viewer stands up within a few ticks, over the edge it hides behind.
@@ -99,11 +128,29 @@ internal sealed partial class TreeSight : IDisposable
         if (!delayKnown[slot] || ((now + slot) & 63) == 0)
         {
             delayKnown[slot] = true;
-            float round = player.Player.IsFakeClient ? 0 : player.Player.ServerSideClient.NetChannel.EngineLatency;
+            float round = RoundTrip(player.Player);
             delays[slot] = float.IsFinite(round) && round > SlowRoundTrip ? FurtherSeconds : 0;
         }
 
         return delays[slot];
+    }
+
+    // Only of a client the plugin would filter for: one that is still connecting or already leaving may have no channel, and
+    // SwiftlyS2 does not check for that. A round trip that cannot be read is an ordinary one.
+    private static float RoundTrip(IPlayer player)
+    {
+        if (player.IsFakeClient)
+            return 0;
+
+        try
+        {
+            var client = player.ServerSideClient;
+            return client.IsHLTV || client.DeltaTick < 0 ? 0 : client.NetChannel.EngineLatency;
+        }
+        catch (Exception)
+        {
+            return 0;
+        }
     }
 
     /// <summary>Whether the viewer has the target in sight on this tick; unknown when that could not be told.</summary>
@@ -120,12 +167,17 @@ internal sealed partial class TreeSight : IDisposable
     }
 
     // The engine's word on a line that touches the box of a door or a prop.
-    private int Stops(Vector3 from, Vector3 to) => engine.Ask(from, to) switch
+    private Halt Stops(Vector3 from, Vector3 to)
     {
-        EngineAnswer.Clear => MovingWalls.Passed,
-        EngineAnswer.Stopped => things.BoxOf(engine.By),
-        _ => MovingWalls.Unsure,
-    };
+        int by = engine.Ask(from, to) switch
+        {
+            EngineAnswer.Clear => MovingWalls.Passed,
+            EngineAnswer.Stopped => things.BoxOf(engine.By),
+            _ => MovingWalls.Unsure,
+        };
+
+        return new Halt(by, engine.Inside || !float.IsFinite(engine.Fraction) ? 0 : engine.Fraction);
+    }
 
     /// <summary>Somebody spawned, died or left: nothing remembered of this slot holds any more.</summary>
     public void Forget(int slot) => (shownUntil[slot], delayKnown[slot]) = (0, false);

@@ -83,7 +83,7 @@ internal static class Bench
     private static (double[] Times, Totals Sum) Measure(Session session, SightTree tree, int grace, SightSettings settings, (Vector3 Min, Vector3 Max)[] doors, SmokeVolume[][] clouds, bool cold, int most)
     {
         int players = session.Teams.Length, ticks = Math.Min(most, session.States.Length);
-        using var moving = new MovingWalls { Stops = (_, _) => MovingWalls.Other };
+        using var moving = new MovingWalls { Stops = (_, _) => new Halt(MovingWalls.Other, 0.5f) };
         var smoke = new SmokeWalls();
         using var field = new SightField(tree, players, settings, doors.Length > 0 ? moving : null) { Smokes = clouds[0].Length > 0 ? smoke : null };
         var clock = new Clock(players, grace, everyTick: true);

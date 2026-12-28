@@ -28,7 +28,9 @@ internal static class SightWarmUp
         CompileAll(token);
         CallWarmUp.Run(typeof(SightWarmUp).Assembly, "SwiftlyS2", token);
 
-        using var moving = new MovingWalls { Stops = static (_, _) => MovingWalls.Passed };
+        // Doors beside the players, and an engine that says what they stop, so that their shapes are learnt and used too.
+        var doors = new Pose[Players];
+        using var moving = new MovingWalls { Stops = (from, to) => Array.FindIndex(doors, d => d.Meets(from, to)) is var by and >= 0 ? new Halt(by, 0.5f) : new Halt(MovingWalls.Passed) };
         var smokes = new SmokeWalls();
         using var field = new SightField(tree, Players, new SightSettings(), moving) { Smokes = smokes };
         var random = new Random(1);
@@ -42,13 +44,17 @@ internal static class SightWarmUp
             moving.Clear();
 
             for (int i = 0; i < Players; i++)
-                moving.Add(players[i].Origin + ways[i], players[i].Origin + ways[i] + new Vector3(64, 8, 100));
+            {
+                doors[i] = Pose.Of(players[i].Origin + ways[i], players[i].Origin + ways[i] + new Vector3(64, 8, 100));
+                moving.Add(doors[i], new ThingShape());
+            }
 
             for (int tick = 0; tick < Ticks; tick++)
             {
                 token.ThrowIfCancellationRequested();
                 SmokeOcclusion.Prepare(smoke);
                 moving.BeginTick();
+                moving.Learn(256, 256);
                 smokes.BeginTick();
                 smokes.Add(smoke);
                 field.BeginTick();

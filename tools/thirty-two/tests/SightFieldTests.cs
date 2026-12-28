@@ -175,7 +175,7 @@ public sealed class SightFieldTests
         using var tree = new SightTree(new World().Box(new(0, -500, -10), new(10, -340, 300)).Box(new(0, -260, -10), new(10, 0, 300)).Box(new(0, -340, 110), new(10, -260, 300)).Faces);
         bool shut = true;
         int asked = 0;
-        using var doors = new MovingWalls { Allowed = 128, Stops = (_, _) => { asked++; return shut ? MovingWalls.Other : MovingWalls.Passed; } };
+        using var doors = new MovingWalls { Allowed = 128, Stops = (_, _) => { asked++; return new Halt(shut ? MovingWalls.Other : MovingWalls.Passed); } };
         using var field = new SightField(tree, 2, new SightSettings(), doors);
         PlayerState viewer = World.Stand(new(-200, -300, 0)), target = World.Stand(new(200, -300, 0));
 
@@ -208,13 +208,13 @@ public sealed class SightFieldTests
     [Fact]
     public void Past_the_engine_allowance_a_door_hides_nobody()
     {
-        using var doors = new MovingWalls { Allowed = 1, Stops = (_, _) => MovingWalls.Other };
+        using var doors = new MovingWalls { Allowed = 1, Stops = (_, _) => new Halt(MovingWalls.Other) };
         doors.Add(new(-20, -20, -20), new(20, 20, 20));
-        Assert.True(doors.Stop(new(-50, 0, 0), new(50, 0, 0), out bool unsure));
+        Assert.True(doors.Stop(new(-50, 0, 0), new(50, 0, 0), out _, out bool unsure));
         Assert.False(unsure);
-        Assert.False(doors.Stop(new(-50, 0, 0), new(50, 0, 0), out unsure));
+        Assert.False(doors.Stop(new(-50, 0, 0), new(50, 0, 0), out _, out unsure));
         Assert.True(unsure);
-        Assert.False(doors.Stop(new(-50, 40, 0), new(50, 40, 0), out unsure));
+        Assert.False(doors.Stop(new(-50, 40, 0), new(50, 40, 0), out _, out unsure));
         Assert.False(unsure);
         Assert.Equal((1, 1), (doors.Asked, doors.Skipped));
     }
@@ -223,7 +223,7 @@ public sealed class SightFieldTests
     public void A_target_behind_a_door_that_could_not_be_asked_about_is_undecided()
     {
         using var tree = OneWall();
-        using var doors = new MovingWalls { Allowed = 5, Stops = (_, _) => MovingWalls.Other };
+        using var doors = new MovingWalls { Allowed = 5, Stops = (_, _) => new Halt(MovingWalls.Other) };
         doors.Add(new(-4, -500, -10), new(4, 900, 300));
         using var field = new SightField(tree, 2, new SightSettings(), doors);
 
@@ -241,24 +241,24 @@ public sealed class SightFieldTests
     public void A_box_that_never_stops_a_line_goes_to_sleep_until_it_moves()
     {
         int by = MovingWalls.Passed;
-        using var doors = new MovingWalls { Allowed = int.MaxValue, Stops = (_, _) => by };
+        using var doors = new MovingWalls { Allowed = int.MaxValue, Stops = (_, _) => new Halt(by) };
         int cage = doors.Add(new(-20, -20, -20), new(20, 20, 20)), door = doors.Add(new(80, -20, -20), new(120, 20, 20));
 
         for (int i = 0; i < 200 && !doors.Asleep(cage); i++)
-            Assert.False(doors.Stop(new(-50, 0, 0), new(50, 0, 0), out _));
+            Assert.False(doors.Stop(new(-50, 0, 0), new(50, 0, 0), out _, out _));
 
         Assert.True(doors.Asleep(cage));
         Assert.False(doors.Touches(new(-50, 0, 0), new(50, 0, 0)));
-        doors.Move(cage, new(-20, 0, -20), new(20, 40, 20));
+        doors.Move(cage, Pose.Of(new(-20, 0, -20), new(20, 40, 20)));
         Assert.True(doors.Touches(new(-50, 10, 0), new(50, 10, 0)));
 
         // A thing that does stop lines is asked about for far longer.
         by = door;
-        Assert.True(doors.Stop(new(50, 0, 0), new(150, 0, 0), out _));
+        Assert.True(doors.Stop(new(50, 0, 0), new(150, 0, 0), out _, out _));
         by = MovingWalls.Passed;
 
         for (int i = 0; i < 100; i++)
-            doors.Stop(new(50, 0, 0), new(150, 0, 0), out _);
+            doors.Stop(new(50, 0, 0), new(150, 0, 0), out _, out _);
 
         Assert.False(doors.Asleep(door));
         doors.Remove(door);

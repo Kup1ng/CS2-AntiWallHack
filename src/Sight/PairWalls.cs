@@ -89,15 +89,22 @@ public sealed unsafe class PairWalls : IDisposable
     /// <summary>Gives a pair the faces another one remembers, but not its clear line.</summary>
     public static void Copy(float* from, float* to) => new ReadOnlySpan<float>(from, ClearAt).CopyTo(new Span<float>(to, ClearAt));
 
-    /// <summary>Makes every face that pairs with this player remember worthless.</summary>
+    /// <summary>Makes every face that pairs with this player remember worthless, and those pairs new.</summary>
     public void Forget(int player)
     {
         for (int other = 0; other < players; other++)
-            for (int group = 0; group < Places / 8; group++)
-            {
-                Vector256<int>.Zero.StoreAligned((int*)(Of(Number(player, other)) + group * Group + CornerFloats));
-                Vector256<int>.Zero.StoreAligned((int*)(Of(Number(other, player)) + group * Group + CornerFloats));
-            }
+        {
+            Forget(Of(Number(player, other)));
+            Forget(Of(Number(other, player)));
+        }
+    }
+
+    private static void Forget(float* pair)
+    {
+        for (int group = 0; group < Places / 8; group++)
+            Vector256<int>.Zero.StoreAligned((int*)(pair + group * Group + CornerFloats));
+
+        Settled(pair) = 0;
     }
 
     /// <summary>Remembers a face for a pair, in place of the one that was of least use, and answers its place.</summary>
@@ -166,14 +173,17 @@ public sealed unsafe class PairWalls : IDisposable
         }
     }
 
-    /// <summary>
-    /// The line that was clear the last time, so that a player in sight costs one walk: 0 for none, else 1 + the point
-    /// + 128 when it left from the viewer's lead + 256 times the turn the cloud was at.
-    /// </summary>
+    /// <summary>The line that was clear the last time, so that a player in sight costs one walk: 0 for none, else as <see cref="SightField"/> packs it.</summary>
     public static ref int ClearLine(float* pair) => ref ((int*)(pair + ClearAt))[0];
 
     /// <summary>The line smoke let through the last time.</summary>
     public static ref int SmokeLine(float* pair) => ref ((int*)(pair + ClearAt))[1];
+
+    /// <summary>The piece of a door or a crate that stopped lines the last time: 0 for none, else 1 + its number (<see cref="MovingWalls.Cover"/>).</summary>
+    public static ref int Thing(float* pair) => ref ((int*)(pair + ClearAt))[2];
+
+    /// <summary>Whether the pair has been answered since one of the two was put where it is (1) or not yet (0).</summary>
+    public static ref int Settled(float* pair) => ref ((int*)(pair + ClearAt))[3];
 
     /// <summary>Lowers every face's worth, so that one that stopped helping is replaced in the end.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
