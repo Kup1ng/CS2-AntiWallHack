@@ -22,8 +22,8 @@ Measured in the game on a server with a Xeon of this kind, bots in a fight with 
 
 | | Sight tree | Older check |
 |---|---|---|
-| Average with 28 to 30 players | 0.8 to 1.4 ms | 9.9 to 13.7 ms |
-| Worst tick in 20 s with 28 to 30 players | 1.6 to 5.1 ms ([what is in it](#the-single-slow-ticks)) | 15 to 25 ms |
+| Average with 28 to 30 players | 1.0 to 1.6 ms | 9.9 to 13.7 ms |
+| Worst tick in 20 s with 28 to 30 players | 2.7 to 4.1 ms ([what is in it](#the-single-slow-ticks)) | 15 to 25 ms |
 | Ticks a second, slowest five seconds | 64 | 40 to 58 |
 | In sight but withheld because of walls | 1 tick in 1.1 million withheld ones with smokes about, 0 in 3.6 million without | 38 ticks in one run of 24 s |
 | Sent later than the real sight opened | 0 of 563 measured reveals without smokes | 4 of 133 |
@@ -104,10 +104,31 @@ most 128 are asked in a tick; a target behind a door that was not asked about is
 without stopping any is left out for half a minute. Things narrower than 32 units in two directions are left out: what only a
 bottle hides is shown.
 
+That alone does not hide two teams at a shut door: every pair wants 48 to 160 lines, and with five a side most pairs did not
+get theirs and were shown. So the plugin **learns the shape** of what stands still (`ThingShape`). It asks the engine once
+where the thing begins and ends, on a net of places 4 units apart from both sides along each axis, looks for cracks between
+them, and keeps the largest rectangles that are solid all over and closed at the rim, at most 16. From then on these are walls
+like the map's: tried against all points of a player at once, with nothing to ask. A door takes some 1,000 to 3,000 lines, 64 a
+tick when somebody stands behind it, 16 otherwise, 128 while no round is being played; all things of one model share the result.
+
+- What the rectangles do not cover (a window, a ragged edge) is still asked line by line.
+- They hold only while the thing is as it was. Its place, turn, hull, model, switched-off parts and health are read on every
+  tick; when one of them differs, it is no wall on that very tick. After a movement it is one again two ticks later. A door
+  that was shot at is learnt anew, after the third time it is asked about line by line.
+- Props that play animations are never learnt: their parts move while they stand still.
+- On every tick one line that such a rectangle stopped is asked of the engine. If it gets through, the shape is given up for
+  all things of that kind until the next map.
+- The places where a viewer will soon be end at a door or a prop, as they do at a wall. Before, a player who ran at a shut
+  door saw who stood behind it.
+
+Clip brushes, marks for the bots and the area of a button stop the engine's line, and so the older check hides players behind
+them, though nobody can see them. Here the line goes through (`EngineLines.Hides`).
+
 ### 5. An allowance instead of a cliff
 
-A tick may walk the tree 3,000 times (ordinary ticks of 32 players take 330 to 1,150 on average, at most 2,400). Only when
-everybody is put somewhere else at once, as a round starts, does it run out. The pairs that did not get their turn are
+A tick may walk the tree 2,000 times (ordinary ticks of 32 players take 330 to 1,150 on average, at most 2,400), which is
+about 3.5 ms on the server with everything around it. At most 900 of these go to pairs that nothing is known about yet: when a round starts everybody is
+put somewhere else at once, and their first looks are spread over a few ticks. The pairs that did not get their turn are
 **undecided**, which is treated as in sight. The walls found so far are kept, so the next ticks finish it.
 
 ### 6. Trees as files
@@ -133,7 +154,15 @@ change to the new tree, and back, happens on the game's thread between two ticks
 
 On every tick one line that the tree says is stopped is asked of the engine too, of another viewer each time. If the engine
 lets it through, that is logged once for each place; after more than 4 plus one in 200 the map goes back to the older check,
-with a line in the log. If the engine says that the line starts inside something solid, the viewer sees everybody for a second.
+with a line in the log. If the engine says that a line from the eye itself starts inside something solid, the viewer sees
+everybody for a second. (A place where the eye will only be in a moment does not count: it can lie inside a prop, and whoever
+found such a spot would have seen everybody from there.)
+
+### 8. When something goes wrong
+
+An error in the new check costs the map its tree: it is written to the log and the older check goes on. Only when that fails as
+well does the filter stop, and the next map starts anew. `SightTree` is off only when it says `off` or `false`; a slip in that one word does
+not leave a server without protection.
 
 ## Speed
 
@@ -181,10 +210,21 @@ seconds for each count, the two ways at the same time on cores of their own. Mil
 | 28 | 1.0 / 1.6 | 9.9 / 17.5 | 1.3 / 2.3 | 13.7 / 21.7 |
 | 30 | 1.2 / 2.5 | 10.6 / 15.1 | 1.4 / 5.1 | 12.5 / 25.3 |
 
-Three builds were measured with 30 bots. The table is the first of them; the second had 0.8 / 4.1 on de_dust2 and 1.1 / 4.5 on
-de_inferno, the last, which is this code, 1.1 / 4.1 and 1.3 / 3.6. So the average stays well below 2 ms, and a worst tick of
-at most 4 ms is **not** reached every time. The whole main thread, game included,
-took 5.8 and 6.8 ms a tick with the sight tree and 14.7 and 15.4 with the older check, which is all there is of a tick.
+That was the first build. This is the last one, on de_dust2 and on de_cache, the map that costs the most, beside each other:
+
+| Bots | de_dust2 | de_cache |
+|---|---|---|
+| 10 | 0.3 / 2.1 | 0.5 / 1.8 |
+| 20 | 0.5 / 1.2 | 0.8 / 2.1 |
+| 24 | 1.0 / 2.2 | 1.2 / 2.9 |
+| 28 | 1.0 / 2.7 | 1.4 / 4.1 |
+| 30 | 1.2 / 3.0 | 1.6 / 3.6 |
+| 30, a round starts every 5 seconds | 0.7 / 1.8 | 1.2 / 4.1 |
+
+The averages move by up to a half from one run to the next, with how the bots meet: the same code with a slightly larger
+allowance had 1.9 / 4.2 with 30 bots on de_cache. So the average stays below 2 ms, and the worst tick is **at** the 4 ms that
+were the aim, on the heaviest map a tenth above it. The whole main thread, game included, took 6.0 and 6.5 ms a tick with 30
+bots; with the older check and the first build's fights 14.7 and 15.4, which is all there is of a tick.
 
 With 30 players on de_inferno the 1.4 ms are: 0.26 for reading the players out of the game (0.1 of it smokes), 1.06 for all
 pairs, 0.06 for the lists of what to withhold. The tree is walked 208 times on average; the pairs' remembered walls do the
@@ -193,14 +233,17 @@ MB, so .NET collected memory 3 to 5 times in six minutes instead of about 1,900 
 
 #### The single slow ticks
 
-- A memory collection of .NET takes 1 to 3 ms and can fall into the plugin's part of a tick. One is in the 5.1 ms.
-- The first smoke of a server's life costs up to 1.5 ms once.
-- On six of seven servers one tick of the first minute spent 2.7 to 3.5 ms in a handful of engine lines, and that did not come
-  again. It looks like something that happens once, but what it is was not found; compiling SwiftlyS2's methods ahead did not
-  take it away.
-- The first tick with living players takes about 10 ms (20 before the warm-up followed the plugin's calls into SwiftlyS2).
-- One tick of 4.3 ms on de_dust2 had neither a collection nor a slow engine line in it. **Its cause is not known.** It was
-  outside the measured 20 seconds, with the second build. The next slowest tick of that kind took 3.2 ms.
+While `awh_perf` collects, a tick above 2.5 ms gets a line of its own: what took long in it, and what else happened to the
+thread (methods compiled, memory collected, taken off the processor, waited, pages missing). It showed:
+
+- **Nothing but work** in nearly all of them: many players near each other who move, with 600 to 2,000 walks.
+- A memory collection of .NET takes 1 to 3 ms and can fall into the plugin's part of a tick. There was one in the first
+  build's 5.1 ms, none in the last fights.
+- The first smoke of a server's life costs up to 1.7 ms once.
+- One tick of the first minute used to spend 2.7 to 3.5 ms in a single engine line. That line was the first that met a thing,
+  and SwiftlyS2's filter for it was compiled there and then. It is compiled ahead now, and in the last fights it was gone.
+- The first tick with living players takes 5.5 to 7.5 ms (20 before the warm-up followed the plugin's calls into SwiftlyS2):
+  some 30 methods that cannot be reached that way are compiled in it.
 
 ## Is it right
 
@@ -260,6 +303,19 @@ older check on de_dust2 withheld five players in sight with 30 bots, for up to 1
 smokes (24 bots, 48 seconds a map, 1.1 million withheld ticks on three maps) there was one hide by walls that was wrong: one
 tick, one corner of the feet, 2,666 units away. Hides by smoke are not counted, since the truth does not know smoke.
 
+The last build was held against the engine again on de_dust2 and de_cache with 24 and 30 bots, and two builds shortly before it
+with 10 to 30: no player in sight withheld in 3.3 million withheld ticks, and none of the 531 reveals that could be measured
+was late.
+
+**Doors.** Two made teams at a shut door, standing or moving, one to sixteen a side: at most 2 % of the pairs are sent once the
+door is known. Before, it was 80 to 100 % with five a side. In the game, on de_nuke, de_inferno, cs_office and de_cache, 24 doors,
+machines and pictures were learnt; 400 random lines were drawn through each, and none of the 9,079 that the learnt shapes
+stopped got through in the engine. Whoever stood or ran at one of the doors saw nobody behind it (14 places). In 40 seconds
+with 20 bots on de_nuke the engine was asked 113 times about a line that a door stopped, and agreed each time.
+
+**The way back** was tried with a build that throws an error inside a tick, on de_cache: the older check took over
+at once (one tick of 54 ms), and the next map had its tree again.
+
 **The two ways on the same tick** (`awh_compare`, de_nuke, de_train, de_inferno, 5.7 million pairs): three times the older way saw
 somebody whom the tree hid by walls, for one tick each. The one that was followed up passes 0.007 units from an edge. The tree hides
 1 to 2 % fewer pairs, because it tries more points and does not take the sky for a wall. Without a tree, or with `SightTree` off,
@@ -303,7 +359,8 @@ game came on top, about 0.2 ms a smoke. The plugin now does both only when it mu
 2. **32 living players** on a map with room for them.
 3. **Memory**: that a second server on the same machine shares the tree. The file is mapped shared and read-only, so it should.
 4. **The way back** to the older check when the audit finds a tree wrong: unit tests only. In the game the engine never disagreed
-   in the 50,000 audited lines that the logs count.
+   in the 100,000 audited lines that the logs count.
+5. **A door that is shot to pieces** while players stand on both sides: unit tests only.
 
 ## Risks
 
@@ -313,19 +370,22 @@ game came on top, about 0.2 ms a smoke. The plugin now does both only when it mu
 | An update changes the format of `world_physics` | The bake stops with an error and writes nothing. |
 | An update changes what stops sight, not the file | Only the audit notices (above), and takes the tree out of use. |
 | A damaged or cut file | Refused: a checksum over everything, and every link in the tree is checked to lead onwards and stay inside. |
-| A mapped file is changed in place | The server would crash. So a tree is only ever replaced by renaming a new file over it. Where that cannot be promised, read it into the server's own memory and pay for a copy per server. |
+| A mapped file is changed in place | The server would crash. So a tree is only ever replaced by renaming a new file over it, and whoever copies trees by hand must do the same: copy under another name, then rename. Where that cannot be promised, read it into the server's own memory and pay for a copy per server. |
 | Little memory | The kernel may drop mapped pages, and reading one back costs a slow tick. Load all pages at map start and watch the worst tick. |
 | The eye inside a solid | The engine answers "started in solid", which shows. The tree sees out of that solid, but a second wall behind it can stop the line. The audit's line tells (`StartInSolid`), and then this viewer sees everybody for a second. It comes to each viewer about twice a second, so up to half a second can pass. |
 | A workshop map without a tree | As with a changed map: the older check, or nobody hidden without a VIS table either. |
 | A thing that grew after its box was read | Every box is read again within about a second, one that moves on every tick. |
 | First ticks before the code is compiled | The loader's thread plays a few hundred ticks with made players and compiles what the plugin calls in SwiftlyS2, before the tree is switched on. |
-| A round's first tick | Bounded by the allowance of 3,000 walks; who is undecided is shown. |
+| A round's first ticks | Bounded by the allowance of 900 first walks a tick; who is undecided is shown. |
+| A door loses a part without its model, its parts or its health telling | A player seen through the hole is withheld until the line that is asked of the engine on every tick finds it. No such thing was met. |
+| A new thing appears | It is taken in on the same tick or a few later, 24 a tick, and is no wall before. |
 
 ## Tried and dropped
 
 - **Proofs that outlive a tick** ("this wall hides this pair until somebody moved 40 units"): they held for 4 to 18 % of the
   pairs only and saved no time. Without them there is nothing that could be late.
 - **24 or 32 remembered walls**: no faster than 16. With 8, de_cache walked twice as much.
+- **An allowance of 3,000 walks**: a round's start then took 4.6 ms on de_cache.
 - **An allowance of 1,500 walks**: too little for all against all on de_cache, where players then blinked in and out.
 - **512-bit registers**: not worth the lower clock on this Xeon (not measured, .NET avoids them there by itself).
 

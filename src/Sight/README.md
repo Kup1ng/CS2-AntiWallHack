@@ -16,8 +16,10 @@ From the bottom up:
 - `BodyPoints`: the points of a player that lines are tried to. The first twelve are the plugin's own; a cloud of 32 more
   lies elsewhere on the hull on every tick, 512 places in 16 ticks.
 - `PairWalls`: for each ordered pair the sixteen walls that stopped its lines last, tested against all points at once.
-- `MovingWalls`: boxes of doors, breakable things and props. Only a line that touches one is worth asking the engine about,
-  and the engine has the last word.
+- `MovingWalls`: boxes of doors, breakable things and props (`Pose`: how one stands). Only a line that touches one is worth
+  asking the engine about, and the engine has the last word.
+- `ThingShape`: where such a thing is solid all over, learnt from the engine once for all things of a model. In
+  `MovingWalls.Known.cs` these pieces are walls while the thing stands still.
 - `SmokeWalls`: the plugin's smoke rule with its own walk (`src/Smoke/SmokeOcclusion.cs`), and in front of it a few boxes per
   smoke that are dense throughout, tested against all points at once. It also tells which smokes stand in a clear line, and
   so are worth reading out of the game.
@@ -32,6 +34,7 @@ smokes is `src/Smoke/SmokeManager.Copies.cs` and `SmokeCells.cs`.
 
 Rules this code lives by:
 
+- what was learnt of a thing holds only until it moves or changes, and its owner tells that on the very tick;
 - in doubt a player is shown: undecided, inside something solid, a smoke without a right copy, a line that touches a door and
   was not asked about on this tick;
 - everything runs on the game's thread, and so does the change to another tree;

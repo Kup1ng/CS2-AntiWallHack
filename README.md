@@ -65,6 +65,8 @@ AntiWallHack aims to reduce the enemy information available to wallhacks. When a
 
 With a sight tree for the map, every pair of players is checked anew on every tick of the server, with 48 to 80 points on each enemy; the grace period then only puts off the hiding. Without one the older check runs: 12 points, the engine's own traces, and a limit of 4,096 of them in a tick. In doubt an enemy is shown, in both.
 
+Doors, crates and other things that move are not in the tree. The plugin asks the engine once for their shape and uses it like a wall for as long as the thing stands still and whole; what it does not know, it asks the engine line by line. It does not take clip brushes and other things that nobody can see for walls.
+
 ## How to bake map visibility
 
 VisBaker is published separately at [VisBaker](https://github.com/ZusDev/VisBaker).
@@ -80,7 +82,7 @@ A sight tree is a map's own collision in a form the plugin can look through quic
 <csgo>/addons/swiftlys2/bin/managed/dotnet/dotnet awh-bake.dll all <csgo> <csgo>/addons/swiftlys2/plugins/AntiWallHack/sight
 ```
 
-It takes one to three minutes and up to 2.3 GB of memory for all maps of the game, which make 1.7 GB of files. Run it again after an update of CS2: it keeps what still fits. A tree belongs to one exact `.vpk`; the plugin refuses any other and any damaged one. Several servers of a machine should open the same files (mounted, not copied): then the memory is used once.
+It takes one to three minutes and up to 2.3 GB of memory for all maps of the game, which make 1.7 GB of files. Run it again after an update of CS2: it keeps what still fits. A tree belongs to one exact `.vpk`; the plugin refuses any other and any damaged one. Several servers of a machine should open the same files (mounted, not copied): then the memory is used once. Never write over a tree while a server may be using it: put the new file beside it under another name and rename it, as the tool does.
 
 The plugin says once for each map start which way it goes:
 
@@ -89,7 +91,7 @@ The plugin says once for each map start which way it goes:
 [AntiWallHack] No sight tree for <map>: <reason>; the older check is used
 ```
 
-A tree that turns up while the map runs is taken into use within seconds. While a tree is in use, the plugin asks the engine about one line a tick that the tree says is stopped. If the engine lets too many of them through, the plugin goes back to the older check on that map by itself and writes the second line. **From about 20 players on the older check costs too much time on one core**, so watch for that line on a full server.
+A tree that turns up while the map runs is taken into use within seconds. While a tree is in use, the plugin asks the engine about one line a tick that the tree says is stopped. If the engine lets too many of them through, the plugin goes back to the older check on that map by itself and writes the second line. It does the same after an error in the new check. **From about 20 players on the older check costs too much time on one core**, so watch for that line on a full server.
 
 ## Installation
 
@@ -137,7 +139,7 @@ The included config.jsonc contains:
 }
 ```
 
-`SightTree` is `auto` (a sight tree where the map has one) or `off` (always the older check, exactly as in 1.0.5).
+`SightTree` is `auto` (a sight tree where the map has one) or `off` (always the older check, exactly as in 1.0.5). `false` is `off` too; anything else counts as `auto`.
 
 ### Adjusting corner pop-in
 
@@ -169,7 +171,7 @@ Time of the whole plugin on the game's thread, in milliseconds a tick, average /
 
 The server kept its 64 ticks a second at every count with the sight tree. With the older check it fell to 58 on de_dust2 and to 40 on de_inferno, in the slowest five seconds with 28 bots.
 
-The averages repeat; the worst tick does not: two later runs with 30 bots had 3.6 to 4.5 ms on these maps. A memory collection of .NET (1 to 3 ms, three to five times in six minutes) is in some of those ticks, a few engine lines that are slow once in a server's first minute in others, and one of 4.3 ms is not explained. The very first tick with living players takes about 10 ms. Not measured: more than 30 players, and people instead of bots. How it works, what was measured and what was not: [docs/thirty-two.md](docs/thirty-two.md).
+The last build, measured later on de_dust2 and on de_cache, the heaviest map, had 1.2 / 3.0 and 1.6 / 3.6 with 30 bots, 1.0 / 2.7 and 1.4 / 4.1 with 28, and at most 4.1 while rounds started one after another. A memory collection of .NET (1 to 3 ms, three to five times in six minutes) can come on top. The very first tick with living players takes 5.5 to 7.5 ms. Not measured: more than 30 players, and people instead of bots. How it works, what was measured and what was not: [docs/thirty-two.md](docs/thirty-two.md).
 
 The rest of this section is about the older check.
 
@@ -257,7 +259,8 @@ With a sight tree smokes are read differently. A smoke is copied out of the game
 
 Server console commands:
 
-- `awh_sight` prints the state: the tree's faces, the doors and props that are followed, and what the live audit has counted.
+- `awh_sight` prints the state: the tree's faces, the doors and props that are followed (`things`, `boxes`; `known` are walls now, `unknown` are still to be learnt, with `learnt` lines so far), and what the live audit has counted (`audited`/`against` for the tree, `things_audited`/`things_refused` for what was learnt of doors).
+- `awh_perf on` also prints a line for every tick above 2.5 ms: what took long in it, and whether something was compiled, collected or waited for meanwhile.
 - `awh_sight lines N [seed]` asks the tree and the engine about the same N random lines between places where players can stand, 2,000 a tick, and prints one line with the counts. `tree_stops_engine_not` is the number that matters: each of these lines is printed with the wall that stopped it. On four maps with 100,000 lines each there were 0 to 4, all of them within 0.06 units of the edge of a face. `engine_stops_by_map` counts lines the engine stops and the tree does not: the sky, clip brushes for grenades, sound blockers and what bullets pass, none of which hides a player.
 
 ## Compare harness (fork test tool)
