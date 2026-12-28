@@ -131,6 +131,8 @@ Open paths can finish after one ray, fully blocked enemies can need all 12 sampl
 
 The plugin reuses visibility decisions within the same tick. If the shared trace budget runs out, it leaves affected enemies available instead of hiding them without a completed check. A smaller budget can reduce trace work but also reduce filtering coverage.
 
+For 32 players (16 against 16, or all against all) those rays are too many for one core. A design that replaces them with a ray caster of its own over the map's collision geometry is in [docs/thirty-two.md](docs/thirty-two.md), its prototype with benchmark and proof in [tools/thirty-two](tools/thirty-two). It is not part of the plugin yet.
+
 ## Fork base: release 1.0.5 and the author's newer 1.0.5 build
 
 This fork follows ZusDev's **newer 1.0.5 build** of 2026-12-03 (see below), on top of **release 1.0.5** (`AntiWallHack.zip` of the 1.0.5 GitHub release), not the source on GitHub. The 1.0.5 source is not published, and the GitHub source (commit 94270dd) is not what the 1.0.4 release was built from either. The release DLLs were decompiled with ilspycmd (the plugin is GPL-3.0, so its code may be studied and ported) and compared with a build of 94270dd decompiled the same way. In this README and in the code comments, "upstream" means the 1.0.5 release, and since `1.0.5-ace.2` the newer 1.0.5 build where the comments say so.
