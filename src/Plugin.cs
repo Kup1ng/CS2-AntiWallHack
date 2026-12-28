@@ -16,7 +16,7 @@ public sealed partial class Plugin : BasePlugin
 
     private string? previousConvarValue;
 
-    private bool faulted;
+    private readonly Fallback fallback = new();
     private bool roundEnded;
     private VisibilityLoader? maps;
     private SightLoader? sights;
@@ -75,7 +75,7 @@ public sealed partial class Plugin : BasePlugin
     {
         TestSwitches.TransmitSeen = true;
 
-        if (faulted || !config.Enabled || visibility == null || infos == 0 || count is < 1 or > 64)
+        if (fallback.Stopped || !config.Enabled || visibility == null || infos == 0 || count is < 1 or > 64)
             return;
 
         long gate = Perf.Start();
@@ -164,7 +164,7 @@ public sealed partial class Plugin : BasePlugin
     // call with 0 recipients, on a tick when CS2 sent no snapshot (no human, no CSTV). It withholds nothing.
     private void DriveFromTick()
     {
-        if (faulted || !config.Enabled || visibility == null)
+        if (fallback.Stopped || !config.Enabled || visibility == null)
             return;
 
         Perf.BeginTransmit();
@@ -214,14 +214,30 @@ public sealed partial class Plugin : BasePlugin
         }
     }
 
+    // An error that got out of a pass. Nothing of the pass is running any more, so the tree may be let go of here.
     private void OnFailure(Exception error)
     {
-        if (!faulted)
-            Core.Logger.LogError(error, "AntiWallHack filtering stopped. Players remain visible until the plugin is reloaded.");
+        switch (fallback.Fail(visibility?.Tree != null))
+        {
+            case FallbackStep.OlderCheck:
+                Core.Logger.LogError(error, "[AntiWallHack] The check with the sight tree failed.");
+                GiveUpTree($"its check failed ({error.GetType().Name})");
+                break;
 
-        faulted = true;
+            case FallbackStep.Stop:
+                Core.Logger.LogError(error, "AntiWallHack filtering stopped. Players remain visible until the map changes or the plugin is reloaded.");
+                break;
+        }
 
         ResetFilter();
+    }
+
+    // The map goes on with the older check.
+    private void GiveUpTree(string reason)
+    {
+        lineTest = null;
+        visibility?.UseTree(null);
+        sights?.Refuse(reason);
     }
 
     // Every reset of the filter. While awh_compare is on, the upstream reference is reset at the same moment.

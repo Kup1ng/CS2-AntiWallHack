@@ -19,7 +19,10 @@ internal sealed partial class PlayerVisibility
     /// </summary>
     public void UseTree(SightTree? tree)
     {
-        treeSight?.Dispose();
+        // Out of use before anything else, so that whatever goes wrong here leaves the older check in charge.
+        var old = treeSight;
+        treeSight = null;
+        old?.Dispose();
         treeSight = tree == null ? null : new TreeSight(core, settings, tree, sight.PeekSmoke);
     }
 

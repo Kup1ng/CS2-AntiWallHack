@@ -55,8 +55,8 @@ public sealed partial class Plugin
 
     private HookResult OnHeDetonate(EventHegrenadeDetonate e)
     {
-        // Release 1.0.5 records a detonation only while the filter runs (not faulted, enabled, VIS or sight tree loaded).
-        if (faulted || !config.Enabled || !Ready || visibility == null)
+        // Release 1.0.5 records a detonation only while the filter runs (not stopped, enabled, VIS or sight tree loaded).
+        if (fallback.Stopped || !config.Enabled || !Ready || visibility == null)
             return HookResult.Continue;
 
         // Read once (in upstream's argument order) so the awh_compare reference gets exactly the real one's values.
@@ -177,6 +177,7 @@ public sealed partial class Plugin
     private void ChangeMap(string identity)
     {
         lineTest = null;
+        fallback.NewMap();
         visibility?.UseTree(null);
         sights?.ChangeMap(identity);
         maps?.ChangeMap(identity);
@@ -281,8 +282,7 @@ public sealed partial class Plugin
 
         if (visibility.TreeFault is { } fault)
         {
-            visibility.UseTree(null);
-            sights.Refuse(fault);
+            GiveUpTree(fault);
             return true;
         }
 
@@ -294,7 +294,16 @@ public sealed partial class Plugin
             return false;
         }
 
-        visibility.UseTree(sights.Current);
+        try
+        {
+            visibility.UseTree(sights.Current);
+        }
+        catch (Exception error)
+        {
+            Core.Logger.LogError(error, "[AntiWallHack] The sight tree could not be taken into use.");
+            GiveUpTree($"it could not be taken into use ({error.GetType().Name})");
+        }
+
         return true;
     }
 
@@ -304,6 +313,7 @@ public sealed partial class Plugin
         if (Perf.Enabled)
             Perf.EndTick(Core.Logger);
 
+        KeepThings();
         compare?.Tick();
         SmokeWatch.Current?.Tick();
         TickLineTest();
@@ -316,6 +326,22 @@ public sealed partial class Plugin
             DriveFromTick();
 
         TestSwitches.TransmitSeen = false;
+    }
+
+    // The doors and props are followed on every tick of the game, whether or not somebody is filtered on it.
+    private void KeepThings()
+    {
+        if (mapUnloading || visibility?.Tree is not { } tree)
+            return;
+
+        try
+        {
+            tree.Idle(Core.Engine.GlobalVars.TickCount);
+        }
+        catch (Exception error)
+        {
+            OnFailure(error);
+        }
     }
 
     private void TickGame()
