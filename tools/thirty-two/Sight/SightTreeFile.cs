@@ -50,7 +50,15 @@ public readonly record struct SightSource(long Size, ulong Hash)
 /// <remarks>A mapped file must never be written over in place, only replaced by a new one under the same name.</remarks>
 public sealed unsafe partial class SightTree
 {
-    private const ulong Magic = 0x3154484749535741; // "AWSIGHT1"
+    /// <summary>What a tree's file is called: the map's name and this.</summary>
+    public const string Extension = ".awsight";
+
+    /// <summary>What stands behind the name of a file that is still being written.</summary>
+    public const string Draft = ".part";
+
+    // The last sign counts the versions. A new one is due whenever a tree of the old kind would answer wrongly or could not be
+    // read: 2 is the first whose walls are of the collision group Default only.
+    private const ulong Magic = 0x3254484749535741; // "AWSIGHT2"
     private const int HeadBytes = 4096;
 
     private MemoryMappedFile? mapping;
@@ -68,7 +76,7 @@ public sealed unsafe partial class SightTree
     /// <summary>Writes the tree beside its final place and then moves it there.</summary>
     public void Save(string path, SightSource source)
     {
-        string draft = path + ".new";
+        string draft = path + Draft;
 
         using (var file = File.Create(draft))
         {
@@ -82,6 +90,9 @@ public sealed unsafe partial class SightTree
 
             for (long at = 0; at < Bytes; at += 1 << 20)
                 file.Write(new ReadOnlySpan<byte>(memory + at, (int)Math.Min(1 << 20, Bytes - at)));
+
+            // On the disk before it has its name: a machine that loses its power keeps no half tree.
+            file.Flush(flushToDisk: true);
         }
 
         File.Move(draft, path, overwrite: true);

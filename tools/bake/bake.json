@@ -1,0 +1,1 @@
+{ "schema": 1, "run": "awh-bake.dll", "memory_mb": 3072, "output": "sight" }

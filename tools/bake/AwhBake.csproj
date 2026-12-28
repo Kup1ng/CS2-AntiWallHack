@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The tool in the plugin's archive (AntiWallHack/bake/): makes the sight trees of the maps that stand on the machine. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>awh-bake</AssemblyName>
+    <RootNamespace>AntiWallHack.Baking</RootNamespace>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Version>1.0.6-ace.1</Version>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <UseAppHost>false</UseAppHost>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <ServerGarbageCollector>false</ServerGarbageCollector>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <!-- A checkout of VisBaker 1.0.0 with the patches of tools/visbaker, whose map readers are used; and its two packages. -->
+    <VisBakerDir Condition="'$(VisBakerDir)' == ''">../../../VisBaker</VisBakerDir>
+    <VisBakerLibs Condition="'$(VisBakerLibs)' == ''">$(VisBakerDir)/bin/Release/net10.0</VisBakerLibs>
+    <VisBakerReaders>$(VisBakerDir)/Source2</VisBakerReaders>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="*.cs" />
+    <Compile Include="../thirty-two/Sight/FaceList.cs;../thirty-two/Sight/SightTree.cs;../thirty-two/Sight/SightTreeBuilder.cs;../thirty-two/Sight/SightTreeFile.cs;../thirty-two/Sight/WallGrower.cs" LinkBase="Sight" />
+    <Compile Include="$(VisBakerReaders)/Kv3Binary.cs;$(VisBakerReaders)/MapPhysics.cs;$(VisBakerReaders)/PhysExtractor.cs;$(VisBakerReaders)/Source2Resource.cs;$(VisBakerReaders)/VpkArchive.cs" LinkBase="VisBaker" />
+    <Reference Include="ZstdSharp"><HintPath>$(VisBakerLibs)/ZstdSharp.dll</HintPath></Reference>
+    <Reference Include="K4os.Compression.LZ4"><HintPath>$(VisBakerLibs)/K4os.Compression.LZ4.dll</HintPath></Reference>
+    <None Include="bake.json;LICENSE.*" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../visbaker/LICENSE.*" CopyToOutputDirectory="PreserveNewest" LinkBase="." />
+  </ItemGroup>
+</Project>

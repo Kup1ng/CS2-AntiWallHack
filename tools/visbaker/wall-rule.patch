@@ -1,0 +1,13 @@
+--- a/Source2/WorldBvh.cs
++++ b/Source2/WorldBvh.cs
+@@ -39,7 +39,9 @@
+ 
+   private static readonly string[] PlayerBlockers = ["playerclip", "passbullets", "window", "solid"];
+ 
+-  public static WorldBvh Solid(byte[] physics) => Build(Extract(physics, attribute => attribute.InteractAs.Count == 0, false));
++  // Bushes and nets are in other groups (ConditionallySolid) and name no interaction either; they stop no line of sight.
++  public static WorldBvh Solid(byte[] physics) => Build(Extract(physics, attribute =>
++    attribute.InteractAs.Count == 0 && attribute.Group.Equals("default", StringComparison.OrdinalIgnoreCase), false));
+ 
+   public static WorldBvh PlayerSolid(byte[] physics) => Build(Extract(physics, attribute =>
+     !Has(attribute.InteractExclude, "player") && (attribute.InteractAs.Count == 0 || PlayerBlockers.Any(tag => Has(attribute.InteractAs, tag))), true));
