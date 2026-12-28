@@ -20,13 +20,20 @@ public sealed class BakeRun(string game, string output, TextWriter say)
         foreach (string draft in Directory.GetFiles(output, "*" + SightTree.Draft))
             File.Delete(draft);
 
+        var missing = names?.ToHashSet(StringComparer.Ordinal) ?? [];
+
         foreach (var file in new DirectoryInfo(Path.Combine(game, "maps")).GetFiles("*.vpk").OrderBy(f => f.Length).ThenBy(f => f.Name, StringComparer.Ordinal))
         {
             string name = Path.GetFileNameWithoutExtension(file.Name);
 
+            missing.Remove(name);
+
             if (names?.Contains(name) ?? true)
                 Bake(name, file, names != null);
         }
+
+        foreach (string name in missing)
+            Tell(name, "failed there is no such map", ref failed);
 
         say.WriteLine($"done {baked} {kept} {skipped} {failed}");
         return 0;
