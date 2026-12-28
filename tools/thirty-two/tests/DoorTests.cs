@@ -240,6 +240,30 @@ public sealed class DoorTests
         return !left.Has(0);
     }
 
+    [Theory]
+    [InlineData(0.5f)]
+    [InlineData(0.05f)]
+    public void A_door_right_above_the_floor_and_between_two_posts_is_learnt_whole(float gap)
+    {
+        var engine = new MadeEngine { Floor = 0 };
+        using var things = new MovingWalls { Stops = engine.Ask };
+        var pose = Door(60).Pose with { Origin = new(0, 0, gap) };
+        engine.Things[things.Add(pose, new ThingShape())] = new() { Pose = pose, Solids = Door(60).Solids };
+        engine.Things[MovingWalls.Other] = new() { Pose = Pose.Of(default, default), Solids = [(new(-8, -50, 0), new(8, -30 - gap, 200)), (new(-8, 30 + gap, 0), new(8, 50, 200)), (new(-8, -50, 112 + 2 * gap), new(8, 50, 200))] };
+
+        for (int tick = 0; tick < 200; tick++)
+        {
+            things.BeginTick();
+            things.Learn(64, 64);
+        }
+
+        Assert.Equal(1, things.Shapes.Walls);
+
+        for (float y = -29; y <= 29; y += 2)
+            for (float z = 1; z < 111; z += 2)
+                Assert.True(things.Stop(new(-50, y, z), new(50, y, z), out int piece, out _) && piece >= 0);
+    }
+
     [Fact]
     public void A_shape_the_engine_disagrees_with_is_not_used_again()
     {

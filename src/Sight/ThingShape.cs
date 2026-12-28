@@ -216,7 +216,7 @@ public sealed class ThingShape
                 {
                     float at = from + (to - from) * i / steps;
                     shut = s < 2 ? Shut(axis, depth, new(edge + away, at), new(edge - away, at)) : Shut(axis, depth, new(at, edge + away), new(at, edge - away));
-                    yield return 1;
+                    yield return 2;
                 }
             }
 
@@ -274,11 +274,12 @@ public sealed class ThingShape
         return float.IsNaN(depth) ? float.IsFinite(front) : front <= depth + Slack && back >= depth - Slack;
     }
 
-    // Whether a line in the plane from just beside a plate into it is stopped, or begins inside something solid already.
+    // Whether the thing itself is closed at a place on a plate's edge. A line from beside it into it tells, unless a frame or
+    // the floor is in the way: then it is asked whether the thing is solid within, or from as near as a line can start.
     private bool Shut(int axis, float depth, Vector2 beside, Vector2 within)
     {
-        var halt = ask!(On(axis, depth, beside.X, beside.Y), On(axis, depth, within.X, within.Y));
-        return halt.By == box || halt is { By: MovingWalls.Unsure, Fraction: 0 };
+        Vector3 to = On(axis, depth, within.X, within.Y), from = On(axis, depth, beside.X, beside.Y);
+        return ask!(from, to).By == box || ask!(to, from) is { By: MovingWalls.Unsure, Fraction: 0 } || ask!(Vector3.Lerp(to, from, 0.55f), to).By == box;
     }
 
     private Vector3 On(int axis, float depth, float across, float up)
