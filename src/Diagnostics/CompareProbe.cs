@@ -40,6 +40,9 @@ internal static class CompareProbe
     public static SmokeManager? Smoke(Reference.PlayerVisibility old) =>
         OldSight?.GetValue(old) is Reference.LineOfSight sight ? OldSmoke?.GetValue(sight) as SmokeManager : null;
 
+    /// <summary>The reference's pairs, or null when reflection cannot reach them.</summary>
+    public static PairVisibility? Pairs(Reference.PlayerVisibility old) => OldPairs?.GetValue(old) as PairVisibility;
+
     /// <summary>SmokeManager.available: whether smoke filtering is on (on at load and nothing disabled it since), null when unreadable.</summary>
     public static bool? SmokeOn(SmokeManager? smoke) => smoke != null && SmokeAvailable?.GetValue(smoke) is bool on ? on : null;
 

@@ -8,16 +8,12 @@ namespace AntiWallHack;
 /// <summary>
 /// The smokes for the sight tree. Reading one out of the game costs far more than asking about it, so a smoke is read
 /// only while a line that no wall stops runs from one living player to an opponent through it, a few of them on each
-/// tick, and a copy is used for a few ticks when nothing disturbs the smoke. A smoke without a copy hides nobody.
+/// tick, and the copy serves until the game writes the smoke anew. A smoke without a right copy hides nobody.
 /// </summary>
 internal sealed partial class SmokeManager
 {
     // Copies made in one tick, and for how many ticks a smoke counts as wanted after a line last ran through it.
-    private const int CopiesPerTick = 2, WantedTicks = 8;
-
-    // How old a copy may be, of a smoke nobody disturbs and of one that is being torn open, and from what age on a new one
-    // is made in time.
-    private const int CalmTicks = 8, TornTicks = 0, RenewTicks = 4;
+    private const int CopiesPerTick = 4, WantedTicks = 8;
 
     // A smoke whose data failed a check is tried again after so many ticks.
     private const int RetryTicks = 16;
@@ -26,17 +22,25 @@ internal sealed partial class SmokeManager
 
     private sealed class Copy
     {
-        public readonly SmokeVolume Volume = new();
+        public readonly SmokeVolume Volume = new(density: false);
+        public readonly byte[] Header = new byte[SmokeSnapshotReader.HeaderBytes];
         public CSmokeGrenadeProjectile? Entity;
         public nint Address;
         public Vector3 Center;
         public float Started;
         public int Begin, Number;
-        public long Taken, Wanted, TornUntil, NotBefore;
-        public bool Alive;
+        public long Taken, Wanted, NotBefore;
+        public bool Alive, Right;
     }
 
     private readonly List<Copy> copies = [];
+
+    /// <summary>Makes room for a fight's smokes, so that a tick does not have to.</summary>
+    public void MakeRoom()
+    {
+        while (copies.Count < 16)
+            copies.Add(new Copy());
+    }
 
     /// <summary>Smokes read out of the game on this tick, and those that can hide somebody on it.</summary>
     public (int Read, int Usable) Copied { get; private set; }
@@ -65,6 +69,9 @@ internal sealed partial class SmokeManager
         {
             Match(smokes);
 
+            foreach (var copy in copies)
+                copy.Right = copy.Alive && copy.Taken != Never && SmokeSnapshotReader.Unchanged(copy.Address, VolumeOffset, copy.Header);
+
             while (read < CopiesPerTick && Next(tick) is { } copy)
             {
                 read++;
@@ -78,9 +85,8 @@ internal sealed partial class SmokeManager
                 if (!copy.Alive || Cleared(copy))
                     continue;
 
-                bool fresh = Fresh(copy, tick);
-                usable += fresh ? 1 : 0;
-                copy.Number = walls.Add(copy.Center, now - copy.Started, fresh ? copy.Volume : null);
+                usable += copy.Right ? 1 : 0;
+                copy.Number = walls.Add(copy.Center, now - copy.Started, copy.Right ? copy.Volume : null);
             }
         }
         catch (Exception e)
@@ -164,8 +170,8 @@ internal sealed partial class SmokeManager
             (copy.Entity, copy.Address, copy.Begin) = (smoke, smoke.Address, smoke.SmokeEffectTickBegin);
             // CS2 runs 64 ticks a second; see CaptureVolumes for why that is not read from the engine.
             (copy.Center, copy.Started) = (new Vector3(at.X, at.Y, at.Z), copy.Begin / 64f);
-            copy.Taken = copy.Wanted = copy.TornUntil = copy.NotBefore = Never;
-            (copy.Alive, copy.Number) = (true, -1);
+            copy.Taken = copy.Wanted = copy.NotBefore = Never;
+            (copy.Alive, copy.Right, copy.Number) = (true, false, -1);
         }
     }
 
@@ -178,16 +184,16 @@ internal sealed partial class SmokeManager
         return null;
     }
 
-    private static bool Fresh(Copy copy, int tick) => tick - copy.Taken <= (tick < copy.TornUntil ? TornTicks : CalmTicks);
+    private static int VolumeOffset => OperatingSystem.IsWindows() ? SmokeCompatibility.WindowsVolumeOffset : SmokeCompatibility.LinuxVolumeOffset;
 
-    // The wanted smoke whose copy is the oldest, or none when all copies are new enough.
+    // The wanted smoke without a right copy that has waited longest, or none.
     private Copy? Next(int tick)
     {
         Copy? best = null;
 
         foreach (var copy in copies)
         {
-            if (!copy.Alive || tick - copy.Wanted > WantedTicks || tick < copy.NotBefore || tick - copy.Taken < (tick < copy.TornUntil ? 1 : RenewTicks))
+            if (!copy.Alive || copy.Right || tick - copy.Wanted > WantedTicks || tick < copy.NotBefore)
                 continue;
 
             // Too young or too old to hide anybody.
@@ -214,16 +220,15 @@ internal sealed partial class SmokeManager
     private bool Take(Copy copy, int tick)
     {
         var entity = copy.Entity!;
-        int offset = OperatingSystem.IsWindows() ? SmokeCompatibility.WindowsVolumeOffset : SmokeCompatibility.LinuxVolumeOffset;
 
-        if (!LayoutHolds(entity, offset))
+        if (!LayoutHolds(entity, VolumeOffset))
             return false;
 
-        var read = SmokeSnapshotReader.Read(copy.Address, offset, now, copy.Center, copy.Started, copy.Volume, frameBuffer, cells: true);
+        var read = SmokeSnapshotReader.Read(copy.Address, VolumeOffset, now, copy.Center, copy.Started, copy.Volume, frameBuffer, cells: true, copy.Header);
 
         if (read == SmokeRead.Ok)
         {
-            copy.Taken = tick;
+            (copy.Taken, copy.Right) = (tick, true);
             return true;
         }
 

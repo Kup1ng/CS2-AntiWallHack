@@ -193,6 +193,9 @@ internal sealed partial class SmokeManager
     /// <summary>Test only: the volumes captured last (awh_smoke_probe replay).</summary>
     internal int CapturedVolumes => count;
 
+    /// <summary>Test only: whether this tick's walks are used up, so that every further line counts as clear (awh_compare).</summary>
+    internal bool WalksUsedUp => cellBudget < 128;
+
     /// <summary>Test only: one of the volumes captured last (awh_smoke_probe replay).</summary>
     internal SmokeVolume CapturedVolume(int index) => volumes[index]!;
 

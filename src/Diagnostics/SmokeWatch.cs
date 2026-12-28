@@ -10,7 +10,8 @@ namespace AntiWallHack;
 /// <summary>
 /// Test only (<c>awh_smoke_probe watch on|off</c>): how fast a smoke really changes. On every tick it reads the oldest
 /// living smoke out of the game and compares it with what it was 1, 2, 4 and 8 ticks before: how many cells that would
-/// have stopped a line no longer would. One line a second. This is what decides for how long a copy may be used.
+/// have stopped a line no longer would, and whether its header tells of every change. One line a second. A copy of a smoke
+/// is used for as long as the header stays the same, and this is what shows that it may be.
 /// </summary>
 internal sealed class SmokeWatch(ISwiftlyCore core)
 {
@@ -26,7 +27,7 @@ internal sealed class SmokeWatch(ISwiftlyCore core)
     private readonly int[] opened = new int[Back.Length], most = new int[Back.Length];
     private readonly HashSet<int> places = [];
     private nint smoke;
-    private int seen, heads, flips, changed, shots;
+    private int seen, heads, flips, changed, silent, shots;
 
     /// <summary>Looks once; called on every tick.</summary>
     public void Tick()
@@ -67,7 +68,9 @@ internal sealed class SmokeWatch(ISwiftlyCore core)
 
             heads += head ? 1 : 0;
             flips += BitConverter.ToInt32(header, 236) != BitConverter.ToInt32(before, 236) ? 1 : 0;
-            changed += cells.AsSpan().SequenceEqual(history[(seen + 8) % 9]) ? 0 : 1;
+            bool other = !cells.AsSpan().SequenceEqual(history[(seen + 8) % 9]);
+            changed += other ? 1 : 0;
+            silent += other && !head ? 1 : 0;
         }
 
         header.CopyTo(before, 0);
@@ -95,13 +98,13 @@ internal sealed class SmokeWatch(ISwiftlyCore core)
             return;
 
         var line = new StringBuilder();
-        line.Append(CultureInfo.InvariantCulture, $"[awh-smoke] watch age={volume.Age:F1} stopping={cells.Count(c => c >= 0.8f)} in 64 ticks: header changed {heads} (at {string.Join(' ', places.Order())}), frame flipped {flips}, cells changed {changed}, shooting {shots}; opened after");
+        line.Append(CultureInfo.InvariantCulture, $"[awh-smoke] watch age={volume.Age:F1} stopping={cells.Count(c => c >= 0.8f)} in 64 ticks: header changed {heads} (at {string.Join(' ', places.Order())}), frame flipped {flips}, cells changed {changed}, without the header {silent}, shooting {shots}; opened after");
 
         for (int b = 0; b < Back.Length; b++)
             line.Append(CultureInfo.InvariantCulture, $" {Back[b]}: {opened[b] / 64f:F1}/{most[b]}");
 
         core.Logger.LogInformation("{Message}", line.ToString());
-        (heads, flips, changed, shots) = (0, 0, 0, 0);
+        (heads, flips, changed, silent, shots) = (0, 0, 0, 0, 0);
         places.Clear();
         Array.Clear(opened);
         Array.Clear(most);

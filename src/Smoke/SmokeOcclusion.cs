@@ -3,13 +3,14 @@ using System.Runtime.CompilerServices;
 
 namespace AntiWallHack;
 
-internal sealed class SmokeVolume
+// density: false for a copy whose cells come straight from the game's bytes (SmokeCells) and that no slow walk reads.
+internal sealed class SmokeVolume(bool density = true)
 {
     public Vector3 Center;
     public float Age;
     public float StartTime;
     public readonly byte[] Opaque = new byte[4096];
-    public readonly float[] Density = new float[32768];
+    public readonly float[] Density = density ? new float[32768] : [];
 
     // Fork (speed): what Contribution needs from a cell, prepared once per tick by SmokeOcclusion.Prepare. Cell[i] is 1
     // for an opaque cell, else Math.Clamp(Density[i] / 50, 0, 1), the same expression upstream evaluates per step.

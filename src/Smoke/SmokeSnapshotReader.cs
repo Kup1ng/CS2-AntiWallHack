@@ -33,6 +33,8 @@ internal static class SmokeSnapshotReader
 
     public const int FrameBytes = 0x80000;
 
+    public const int HeaderBytes = 240;
+
     // Largest distance between the header's centre and the detonation position that still counts as the same point.
     // On build 2000951 (2026-11-30) the two were bit-identical.
     public const float CentreTolerance = 1f;
@@ -43,8 +45,9 @@ internal static class SmokeSnapshotReader
 
     // detonation and expectedStart come from schema fields (m_vSmokeDetonationPos, m_nSmokeEffectTickBegin x tick
     // interval): two fingerprints of the same smoke the private header must repeat before it is trusted. With cells the
-    // volume is ready for a walk at once and its Density is left alone (SmokeCells); else the caller prepares it.
-    public static SmokeRead Read(nint entity, int volumeOffset, float now, Vector3 detonation, float expectedStart, SmokeVolume output, byte[] frameBuffer, bool cells = false)
+    // volume is ready for a walk at once and its Density is left alone (SmokeCells); else the caller prepares it. headerCopy
+    // takes the header this copy belongs to, for Unchanged.
+    public static SmokeRead Read(nint entity, int volumeOffset, float now, Vector3 detonation, float expectedStart, SmokeVolume output, byte[] frameBuffer, bool cells = false, byte[]? headerCopy = null)
     {
         LastMismatch = SmokeMismatch.None;
 
@@ -112,10 +115,23 @@ internal static class SmokeSnapshotReader
                 return SmokeRead.NotThisSmoke;
             }
 
+            if (headerCopy != null)
+                header.CopyTo(headerCopy);
+
             return SmokeRead.Ok;
         }
 
         return SmokeRead.Invalid;
+    }
+
+    /// <summary>
+    /// Whether a smoke still is as it was when the copy with this header was made. The game writes a smoke's cells
+    /// between 2 and 27 times a second, bullets and all, and its header changes with every write (awh_smoke_probe watch).
+    /// </summary>
+    public static bool Unchanged(nint entity, int volumeOffset, ReadOnlySpan<byte> headerCopy)
+    {
+        Span<byte> header = stackalloc byte[HeaderBytes];
+        return entity > 0 && entity <= nint.MaxValue - volumeOffset - HeaderBytes && SmokeMemory.Read(entity + volumeOffset, header) && header.SequenceEqual(headerCopy);
     }
 
     public static bool DecodeDensity(ReadOnlySpan<byte> bytes, Span<float> density, out int dense)

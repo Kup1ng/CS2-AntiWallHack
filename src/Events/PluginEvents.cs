@@ -261,7 +261,7 @@ public sealed partial class Plugin
         // components are not a reliable readiness signal in the managed entity cache.
         // Poll and publish here even when an empty server is hibernating.
         var previous = maps.Current;
-        maps.Needed = sights?.Current == null;
+        maps.Needed = sights?.Current == null || compare != null;
         maps.Tick(physicsReady, Environment.TickCount64);
 
         if (UpdateTree() || !ReferenceEquals(previous, maps.Current))

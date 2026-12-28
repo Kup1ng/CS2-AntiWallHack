@@ -42,6 +42,8 @@ internal sealed partial class TreeSight : IDisposable
         moving = new MovingWalls { Stops = Stops };
         things = new Things(core, moving);
         lines = new SightField(tree, Slots, new SightSettings(settings.BoundsPadding, settings.CornerPrediction ? settings.CornerPredictionSeconds : 0, settings.CornerMaxDistance), moving) { Smokes = settings.SmokeOcclusion ? smokes : null };
+
+        smoke.MakeRoom();
     }
 
     /// <summary>What this tick has cost so far.</summary>
@@ -130,6 +132,30 @@ internal sealed partial class TreeSight : IDisposable
 
     /// <summary>awh_peek: whether walls alone hide the target.</summary>
     public bool Walled(int viewer, int target) => lines.Walled(viewer, target);
+
+    /// <summary>
+    /// awh_compare: which of the older way's lines the engine lets through to a target the tree hides, and what stops it
+    /// here.
+    /// </summary>
+    public string Explain(PlayerSnapshot viewer, PlayerSnapshot target)
+    {
+        engine.Between(viewer, target);
+        var eye = Plain(viewer.Eye);
+
+        for (int i = 0; i < 2 * BodyPoints.Plugin; i++)
+        {
+            var from = i < BodyPoints.Plugin ? eye : eye + lines.Lead(viewer.Slot);
+            var to = lines.Points.At(target.Slot, i % BodyPoints.Plugin);
+
+            if (engine.Ask(from, to) != EngineAnswer.Clear)
+                continue;
+
+            int face = tree.Blocker(from, to);
+            return face < 0 ? $"line {i} from {from} to {to} is stopped by a thing" : $"line {i} from {from} to {to} is stopped at {from + tree.Fraction(from, to) * (to - from)} by wall {tree.Wall(face).A} {tree.Wall(face).B} {tree.Wall(face).C}";
+        }
+
+        return "the engine lets none of these lines through";
+    }
 
     /// <summary>All pairs of the tick have been asked about.</summary>
     public void EndEvaluate()
