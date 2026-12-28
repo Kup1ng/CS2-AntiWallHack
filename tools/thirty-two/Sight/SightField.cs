@@ -65,15 +65,20 @@ public sealed unsafe class SightField : IDisposable
     private readonly SightSettings settings;
     private readonly BodyPoints points;
     private readonly PairWalls walls;
-    private readonly Vector3[] eyes, leads;
+    private readonly Vector3[] eyes, leads, places;
+
+    // Units a player may move in one tick before it counts as put somewhere else (3,500 a second allow 55).
+    private const float Jump = 128;
     private SightCounts counts;
+    private (int Viewer, int Target) recent;
 
     /// <summary>
     /// Walks of the tree allowed in one tick; a pair that would need more is undecided. An ordinary tick of 32 players
-    /// takes 250 to 950. Only when everybody is put somewhere else at once (a round starts) does nothing remembered help,
-    /// and then the next ticks finish what this one began, because the walls it did find are kept.
+    /// all against all takes 300 to 1,650, by the map. Only when everybody is put somewhere else at once (a round
+    /// starts) does nothing remembered help, and then the next ticks finish what this one began, because the walls it
+    /// did find are kept.
     /// </summary>
-    public int WalksAllowed { get; init; } = 1500;
+    public int WalksAllowed { get; init; } = 3000;
 
     /// <summary>What this tick has cost so far.</summary>
     public SightCounts Counts => counts;
@@ -88,6 +93,7 @@ public sealed unsafe class SightField : IDisposable
         walls = new PairWalls(players);
         eyes = new Vector3[players];
         leads = new Vector3[players];
+        places = new Vector3[players];
     }
 
     /// <summary>The way a player may get soon, cut at the first wall (tests and tools).</summary>
@@ -120,6 +126,12 @@ public sealed unsafe class SightField : IDisposable
 
         eyes[player] = state.Eye;
         leads[player] = lead;
+
+        // Further than any run in one tick: nothing this player's pairs remember is of use any more.
+        if (!(Vector3.DistanceSquared(state.Origin, places[player]) < Jump * Jump))
+            walls.Forget(player);
+
+        places[player] = state.Origin;
         points.Set(player, new Body(state.Origin, state.Eye, state.Mins, state.Maxs, state.Forward, lead), settings.Padding, settings.SideLead);
     }
 
@@ -128,7 +140,7 @@ public sealed unsafe class SightField : IDisposable
     public SightAnswer Look(int viewer, int target)
     {
         counts.Pairs++;
-        float* pair = walls.Of(viewer, target);
+        float* pair = walls.Of(walls.Number(viewer, target));
         float* to = points.Of(target);
         int count = points.Count(target);
         int starts = leads[viewer].Length() < 1 ? 1 : 2;
@@ -145,25 +157,35 @@ public sealed unsafe class SightField : IDisposable
             clear = 0;
         }
 
+        // A pair nothing is known about (one of the two was put somewhere else) starts with the walls of the pair that was
+        // hidden just before it when that one is close by: a team starts a round side by side.
+        if (PairWalls.Blank(pair) && Near(recent.Viewer, viewer) && Near(recent.Target, target))
+            PairWalls.Copy(walls.Of(walls.Number(recent.Viewer, recent.Target)), pair);
+
         PairWalls.Fade(pair);
-        PairWalls.FromEye seen;
+        PairWalls.FromEye* seen = stackalloc PairWalls.FromEye[PairWalls.Places / 8];
+        int* order = stackalloc int[PairWalls.Places];
 
         for (int start = 0; start < starts; start++)
         {
             var eye = Start(viewer, start);
             var left = PointSet.First(count);
-            seen.Prepare(pair, eye);
+            uint prepared = 0;
+            PairWalls.CopyWorths(pair, order);
 
-            for (uint tried = 0; tried != 255;)
+            while (PairWalls.Best(order) is var place && place >= 0)
             {
-                int place = Best(pair, tried);
-
-                if (place < 0)
-                    break;
-
-                tried |= 1u << place;
+                order[place] = 0;
                 counts.Covers++;
-                PairWalls.Worth(pair, place) += 2 * seen.Cover(place, eye, to, count, ref left);
+                int group = place >> 3;
+
+                if ((prepared >> group & 1) == 0)
+                {
+                    seen[group].Prepare(pair, group, eye);
+                    prepared |= 1u << group;
+                }
+
+                PairWalls.Worth(pair, place) += 2 * seen[group].Cover(place & 7, eye, to, count, ref left);
 
                 if (left.None)
                     break;
@@ -198,15 +220,18 @@ public sealed unsafe class SightField : IDisposable
                     continue;
 
                 int place = PairWalls.Keep(pair, tree.Wall(face));
-                seen.Prepare(pair, eye);
+                seen[place >> 3].Prepare(pair, place >> 3, eye);
                 counts.Covers++;
-                PairWalls.Worth(pair, place) = 2 + 2 * seen.Cover(place, eye, to, count, ref left);
+                PairWalls.Worth(pair, place) = 2 + 2 * seen[place >> 3].Cover(place & 7, eye, to, count, ref left);
             }
         }
 
+        recent = (viewer, target);
         counts.Hidden++;
         return SightAnswer.Stopped;
     }
+
+    private bool Near(int one, int other) => Vector3.DistanceSquared(places[one], places[other]) < 400 * 400;
 
     private Vector3 Start(int viewer, int start) => start == 0 ? eyes[viewer] : eyes[viewer] + leads[viewer];
 
@@ -216,25 +241,6 @@ public sealed unsafe class SightField : IDisposable
         counts.Walks++;
         face = tree.Blocker(eye, end);
         return face < 0 && (moving == null || !moving.Stop(eye, end, ask));
-    }
-
-    // The untried face with the most worth, or -1 when none has any.
-    private static int Best(float* pair, uint tried)
-    {
-        int best = -1, most = 0;
-
-        for (int i = 0; i < PairWalls.Places; i++)
-        {
-            int worth = PairWalls.Worth(pair, i);
-
-            if (worth > most && (tried >> i & 1) == 0)
-            {
-                most = worth;
-                best = i;
-            }
-        }
-
-        return best;
     }
 
     /// <summary>Frees the field's own memory (not the tree).</summary>

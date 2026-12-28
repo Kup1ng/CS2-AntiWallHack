@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Numerics;
 using System.Runtime.Intrinsics;
 using AntiWallHack.Sight;
 
@@ -25,45 +26,54 @@ public static class Bench
     /// Runs every mode. With <paramref name="cold"/> the processor's caches are emptied before each tick, which is what
     /// the game's own work between two of our turns does at worst.
     /// </summary>
-    public static void Run(MapSource map, NavGraph nav, SightTree tree, float seconds, bool cold, int grace, SightSettings settings, string? only, int rounds)
+    public static void Run(MapSource map, NavGraph nav, SightTree tree, float seconds, bool cold, int grace, SightSettings settings, string? only, int rounds, int doors)
     {
         Console.WriteLine($"{map.Name}: {(cold ? "caches emptied before every tick" : "warm caches")}, {seconds:F0} s of play, 64 ticks a second, least of {rounds} rounds, one thread, Vector512 {(Vector512.IsHardwareAccelerated ? "on" : "off")}");
-        Console.WriteLine("  mode          pairs/tick hidden% walks/tick covers/tick |  mean us    p50    p95    p99  p99.9    max");
+        Console.WriteLine("  mode          pairs/tick hidden% walks/tick  most covers/tick |  mean us    p50    p95    p99  p99.9    max  start");
+
+        // Made doors at random places of the map, shut and solid: every line that touches one would be asked of the engine.
+        var random = new Random(41);
+        var boxes = Enumerable.Range(0, doors).Select(i => (At: nav.Place(random).At, Along: i % 2 == 0)).Select(d => (Min: d.At - (d.Along ? new Vector3(32, 2, 0) : new Vector3(2, 32, 0)), Max: d.At + (d.Along ? new Vector3(32, 2, 110) : new Vector3(2, 32, 110)))).ToArray();
 
         foreach (var mode in Modes)
         {
-            if (only != null && mode.Name != only)
+            if (only != null && !only.Split(',').Contains(mode.Name))
                 continue;
 
             var session = new Walkers(nav, tree, 32 + mode.Players, mode.Crowd).Play(mode.Players, seconds, mode.Ffa);
-            Measure(session, tree, grace, settings, cold: false, 256);
-            var (times, sum) = Measure(session, tree, grace, settings, cold, int.MaxValue);
+            Measure(session, tree, grace, settings, boxes, cold: false, 256);
+            var (times, sum) = Measure(session, tree, grace, settings, boxes, cold, int.MaxValue);
 
             for (int round = 1; round < rounds; round++)
             {
-                var again = Measure(session, tree, grace, settings, cold, int.MaxValue).Times;
+                var again = Measure(session, tree, grace, settings, boxes, cold, int.MaxValue).Times;
 
                 for (int i = 0; i < times.Length; i++)
                     times[i] = Math.Min(times[i], again[i]);
             }
 
-            Array.Sort(times);
+            // The first ticks of a round, for which nothing is remembered yet, stand alone.
+            double n = times.Length, start = times.Where((_, tick) => tick % session.Round < Start).Max();
+            times = [.. times.Where((_, tick) => tick % session.Round >= Start).Order()];
             double At(double share) => times[Math.Min(times.Length - 1, (int)(share * times.Length))];
-            double n = times.Length;
             Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
-                $"  {mode.Name,-13} {sum.Pairs / n,8:F0} {100.0 * sum.Hidden / Math.Max(1, sum.Pairs),7:F1} {sum.Walks / n,10:F1} {sum.Covers / n,10:F0}  | {times.Average(),8:F1} {At(0.5),6:F0} {At(0.95),6:F0} {At(0.99),6:F0} {At(0.999),6:F0} {times[^1],6:F0}{(sum.Undecided > 0 ? $"  undecided {sum.Undecided} in {sum.UndecidedTicks} ticks" : "")}{(sum.Allocated > 0 ? $"  {sum.Allocated} bytes allocated" : "")}"));
+                $"  {mode.Name,-13} {sum.Pairs / n,8:F0} {100.0 * sum.Hidden / Math.Max(1, sum.Pairs),7:F1} {sum.Walks / n,10:F1} {sum.MostWalks,5} {sum.Covers / n,10:F0}  | {times.Average(),8:F1} {At(0.5),6:F0} {At(0.95),6:F0} {At(0.99),6:F0} {At(0.999),6:F0} {times[^1],6:F0} {start,6:F0}{(sum.Undecided > 0 ? $"  undecided {sum.Undecided} in {sum.UndecidedTicks} ticks" : "")}{(doors > 0 ? $"  engine lines {sum.Asked / n:F1}, most {sum.MostAsked}" : "")}{(sum.Allocated > 0 ? $"  {sum.Allocated} bytes allocated" : "")}"));
         }
     }
 
+    // Ticks that count as the start of a round (every twenty seconds here).
+    private const int Start = 4;
+
     private struct Totals
     {
-        public long Pairs, Hidden, Walks, Covers, Undecided, UndecidedTicks, Allocated;
+        public long Pairs, Hidden, Walks, MostWalks, Covers, Undecided, UndecidedTicks, Allocated, Asked, MostAsked;
     }
 
-    private static (double[] Times, Totals Sum) Measure(Session session, SightTree tree, int grace, SightSettings settings, bool cold, int most)
+    private static (double[] Times, Totals Sum) Measure(Session session, SightTree tree, int grace, SightSettings settings, (Vector3 Min, Vector3 Max)[] doors, bool cold, int most)
     {
         int players = session.Teams.Length, ticks = Math.Min(most, session.States.Length);
-        using var field = new SightField(tree, players, settings);
+        using var moving = new MovingWalls { Stops = (_, _) => true };
+        using var field = new SightField(tree, players, settings, doors.Length > 0 ? moving : null);
         var clock = new Clock(players, grace, everyTick: true);
         var times = new double[ticks];
         var sum = new Totals();
@@ -77,6 +87,10 @@ public static class Bench
             var states = session.States[tick];
             long start = Stopwatch.GetTimestamp();
             field.BeginTick();
+            moving.BeginTick();
+
+            foreach (var (min, max) in doors)
+                moving.Add(min, max);
 
             for (int i = 0; i < players; i++)
                 field.Set(i, in states[i]);
@@ -103,8 +117,11 @@ public static class Bench
             times[tick] = Stopwatch.GetElapsedTime(start).TotalMicroseconds;
             var c = field.Counts;
             sum.Pairs += c.Pairs;
+            sum.Asked += moving.Asked;
+            sum.MostAsked = Math.Max(sum.MostAsked, moving.Asked);
             sum.Hidden += c.Hidden;
             sum.Walks += c.Walks;
+            sum.MostWalks = Math.Max(sum.MostWalks, tick % session.Round < Start ? 0 : c.Walks);
             sum.Covers += c.Covers;
             sum.Undecided += c.Undecided;
             sum.UndecidedTicks += c.Undecided > 0 ? 1 : 0;

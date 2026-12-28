@@ -15,7 +15,7 @@ namespace AntiWallHack.Sight;
 /// changed, and a line exactly on it belongs to both, so no line slips between them. A line that meets no face, starts
 /// behind one, or overruns the walk's stack is reported as clear, never as blocked.
 /// </remarks>
-public sealed unsafe class SightTree : IDisposable
+public sealed unsafe partial class SightTree : IDisposable
 {
     // A node: min x, max x, min y, max y, min z, max z of eight children (48 floats), then their eight links.
     private const int NodeFloats = 64, LinkFloats = 48;
@@ -31,12 +31,12 @@ public sealed unsafe class SightTree : IDisposable
     // Boxes are widened by this much, which is more than the rounding of a coordinate inside a CS2 map.
     private const float Widen = 1f / 32;
 
-    private float* nodes;
-    private float* blocks;
-
-    // For every lane of every block the number of its grown wall, and the walls (twelve floats each).
-    private int* wallOf;
-    private float* walls;
+    // One piece of memory, our own or a mapped file: the nodes, the blocks, for every lane of every block the number of
+    // its grown wall, and the walls (twelve floats each).
+    private byte* memory;
+    private readonly float* nodes, blocks, walls;
+    private readonly int* wallOf;
+    private readonly int nodeCount, blockCount;
 
     /// <summary>Faces in the tree.</summary>
     public int Faces { get; }
@@ -45,19 +45,26 @@ public sealed unsafe class SightTree : IDisposable
     public int Walls { get; }
 
     /// <summary>Bytes of native memory held.</summary>
-    public long Bytes { get; }
+    public long Bytes => Size(nodeCount, blockCount, Walls);
+
+    private static long Size(long nodeCount, long blockCount, long wallCount) => 4 * (nodeCount * NodeFloats + blockCount * (BlockFloats + BlockLanes) + wallCount * 12);
 
     /// <summary>Builds the tree. Throws when the list is empty.</summary>
     public SightTree(FaceList list, CancellationToken cancellation = default)
     {
         var built = new SightTreeBuilder(list, cancellation);
-        Faces = list.Faces.Count;
-        nuint nodeBytes = (nuint)built.WideNodes.Count * NodeFloats * 4, blockBytes = (nuint)built.Blocks.Count * BlockFloats * 4;
         var grower = new WallGrower(list.Faces, cancellation);
         var numbers = new Dictionary<int, int>();
-        wallOf = (int*)NativeMemory.AlignedAlloc((nuint)built.Blocks.Count * BlockLanes * 4, 64);
-        nodes = (float*)NativeMemory.AlignedAlloc(nodeBytes, 64);
-        blocks = (float*)NativeMemory.AlignedAlloc(blockBytes, 64);
+
+        for (int face = 0; face < list.Faces.Count; face++)
+            numbers.TryAdd(grower.Root(face), numbers.Count);
+
+        (Faces, Walls, nodeCount, blockCount) = (list.Faces.Count, numbers.Count, built.WideNodes.Count, built.Blocks.Count);
+        memory = (byte*)NativeMemory.AlignedAlloc((nuint)Bytes, 64);
+        nodes = (float*)memory;
+        blocks = nodes + (long)nodeCount * NodeFloats;
+        wallOf = (int*)(blocks + (long)blockCount * BlockFloats);
+        walls = (float*)(wallOf + (long)blockCount * BlockLanes);
 
         for (int n = 0; n < built.WideNodes.Count; n++)
         {
@@ -87,17 +94,7 @@ public sealed unsafe class SightTree : IDisposable
 
             for (int i = 0; i < BlockLanes; i++)
             {
-                wallOf[b * BlockLanes + i] = -1;
-
-                if (i < faces.Length)
-                {
-                    int root = grower.Root(faces[i]);
-
-                    if (!numbers.TryGetValue(root, out int number))
-                        numbers[root] = number = numbers.Count;
-
-                    wallOf[b * BlockLanes + i] = number;
-                }
+                wallOf[b * BlockLanes + i] = i < faces.Length ? numbers[grower.Root(faces[i])] : -1;
 
                 // An unused lane is a face shrunk to a point: it has no plane, so nothing hits it.
                 var f = i < faces.Length ? list.Faces[faces[i]] : Point(list.Faces[faces[0]].A);
@@ -107,11 +104,6 @@ public sealed unsafe class SightTree : IDisposable
                 Put(block, 3, i, f.D);
             }
         }
-
-        Walls = numbers.Count;
-        nuint wallBytes = (nuint)Walls * 12 * 4;
-        walls = (float*)NativeMemory.AlignedAlloc(wallBytes, 64);
-        Bytes = (long)(nodeBytes + blockBytes + wallBytes) + (long)built.Blocks.Count * BlockLanes * 4;
 
         foreach (var (root, number) in numbers)
         {
@@ -359,11 +351,10 @@ public sealed unsafe class SightTree : IDisposable
 
     private void Free()
     {
-        NativeMemory.AlignedFree(nodes);
-        NativeMemory.AlignedFree(blocks);
-        NativeMemory.AlignedFree(wallOf);
-        NativeMemory.AlignedFree(walls);
-        nodes = blocks = walls = null;
-        wallOf = null;
+        if (memory != null && mapping == null)
+            NativeMemory.AlignedFree(memory);
+
+        memory = null;
+        Unmap();
     }
 }

@@ -97,7 +97,7 @@ public sealed class SightFieldTests
         using var tree = new SightTree(new World().Box(new(0, -500, -10), new(10, -340, 300)).Box(new(0, -260, -10), new(10, 0, 300)).Box(new(0, -340, 110), new(10, -260, 300)).Faces);
         bool shut = true;
         int asked = 0;
-        var doors = new MovingWalls { Allowed = 128, Stops = (_, _) => { asked++; return shut; } };
+        using var doors = new MovingWalls { Allowed = 128, Stops = (_, _) => { asked++; return shut; } };
         using var field = new SightField(tree, 2, new SightSettings(), doors);
         PlayerState viewer = World.Stand(new(-200, -300, 0)), target = World.Stand(new(200, -300, 0));
 
@@ -129,11 +129,49 @@ public sealed class SightFieldTests
     [Fact]
     public void Past_the_engine_allowance_a_door_hides_nobody()
     {
-        var doors = new MovingWalls { Allowed = 1, Stops = (_, _) => true };
-        doors.Add(new(-10, -10, -10), new(10, 10, 10));
+        using var doors = new MovingWalls { Allowed = 1, Stops = (_, _) => true };
+        doors.Add(new(-20, -20, -20), new(20, 20, 20));
         Assert.True(doors.Stop(new(-50, 0, 0), new(50, 0, 0), true));
         Assert.False(doors.Stop(new(-50, 0, 0), new(50, 0, 0), true));
-        Assert.False(doors.Stop(new(-50, 20, 0), new(50, 20, 0), true));
+        Assert.False(doors.Stop(new(-50, 40, 0), new(50, 40, 0), true));
         Assert.Equal(1, doors.Asked);
+    }
+
+    [Fact]
+    public void Touching_a_box_is_told_for_every_place_and_way()
+    {
+        var random = new Random(4);
+        using var boxes = new MovingWalls();
+        var list = new List<(Vector3 Min, Vector3 Max)>();
+
+        for (int i = 0; i < 21; i++)
+        {
+            Vector3 at = new(800 * random.NextSingle(), 800 * random.NextSingle(), 200 * random.NextSingle()), size = new(33 + 20 * random.NextSingle(), i % 2 == 0 ? 4 : 60, 110);
+            boxes.Add(at, at + size);
+            list.Add((at, at + size));
+        }
+
+        // A bottle is not kept.
+        boxes.Add(Vector3.Zero, new(8, 8, 40));
+        Assert.Equal(21, boxes.Count);
+
+        for (int i = 0; i < 20000; i++)
+        {
+            Vector3 from = new(800 * random.NextSingle(), 800 * random.NextSingle(), 200 * random.NextSingle()), to = new(800 * random.NextSingle(), 800 * random.NextSingle(), 200 * random.NextSingle());
+            to = i % 5 == 0 ? to with { X = from.X } : i % 7 == 0 ? to with { Y = from.Y, Z = from.Z } : to;
+            // Slowly: two hundred places along the line, is one inside a box.
+            bool inside = false;
+
+            for (int step = 0; step <= 200 && !inside; step++)
+            {
+                var at = Vector3.Lerp(from, to, step / 200f);
+                inside = list.Any(b => at.X > b.Min.X && at.X < b.Max.X && at.Y > b.Min.Y && at.Y < b.Max.Y && at.Z > b.Min.Z && at.Z < b.Max.Z);
+            }
+
+            if (inside)
+                Assert.True(boxes.Touches(from, to));
+        }
+
+        Assert.False(boxes.Touches(new(0, 0, -50), new(800, 800, -50)));
     }
 }

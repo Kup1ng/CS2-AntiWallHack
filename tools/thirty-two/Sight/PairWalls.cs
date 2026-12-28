@@ -48,11 +48,15 @@ public struct PointSet
 /// </summary>
 public sealed unsafe class PairWalls : IDisposable
 {
-    /// <summary>Faces remembered for a pair.</summary>
-    public const int Places = 8;
+    /// <summary>
+    /// Faces remembered for a pair, a whole number of eights. Eight do on maps with plain walls; where walls are made of
+    /// many small pieces (de_cache) sixteen halve the walks, and more gain nothing.
+    /// </summary>
+    public const int Places = 16;
 
-    // A pair: corner[4] x axis[3] x face[8] floats, each face's worth, and the line that was clear last time.
-    private const int CornerFloats = 96, Stride = 112;
+    // A group: corner[4] x axis[3] x face[8] floats and each face's worth. A pair: its groups, and the line that was
+    // clear last time.
+    private const int CornerFloats = 96, Group = 104, ClearAt = Places / 8 * Group, Stride = (ClearAt + 16) / 16 * 16;
 
     private readonly float* store;
     private readonly int players;
@@ -68,18 +72,42 @@ public sealed unsafe class PairWalls : IDisposable
     /// <summary>Forgets everything (a new map).</summary>
     public void Clear() => NativeMemory.Clear(store, (nuint)(players * players) * Stride * 4);
 
+    /// <summary>The number of an ordered pair.</summary>
+    public int Number(int viewer, int target) => viewer * players + target;
+
     /// <summary>A pair's memory.</summary>
-    public float* Of(int viewer, int target) => store + (long)(viewer * players + target) * Stride;
+    public float* Of(int pair) => store + (long)pair * Stride;
+
+    /// <summary>Whether no face of a pair is worth trying.</summary>
+    public static bool Blank(float* pair)
+    {
+        int* worths = stackalloc int[Places];
+        CopyWorths(pair, worths);
+        return Best(worths) < 0;
+    }
+
+    /// <summary>Gives a pair the faces another one remembers, but not its clear line.</summary>
+    public static void Copy(float* from, float* to) => new ReadOnlySpan<float>(from, ClearAt).CopyTo(new Span<float>(to, ClearAt));
+
+    /// <summary>Makes every face that pairs with this player remember worthless.</summary>
+    public void Forget(int player)
+    {
+        for (int other = 0; other < players; other++)
+            for (int group = 0; group < Places / 8; group++)
+            {
+                Vector256<int>.Zero.StoreAligned((int*)(Of(Number(player, other)) + group * Group + CornerFloats));
+                Vector256<int>.Zero.StoreAligned((int*)(Of(Number(other, player)) + group * Group + CornerFloats));
+            }
+    }
 
     /// <summary>Remembers a face for a pair, in place of the one that was of least use, and answers its place.</summary>
     public static int Keep(float* pair, in FaceList.Face face)
     {
-        int* worth = (int*)(pair + CornerFloats);
         int place = 0;
 
         for (int i = 1; i < Places; i++)
         {
-            if (worth[i] < worth[place])
+            if (Worth(pair, i) < Worth(pair, place))
                 place = i;
         }
 
@@ -92,30 +120,71 @@ public sealed unsafe class PairWalls : IDisposable
 
     private static void Put(float* pair, int place, int corner, Vector3 v)
     {
+        pair += place / 8 * Group;
+        place %= 8;
         pair[corner * 24 + place] = v.X;
         pair[corner * 24 + 8 + place] = v.Y;
         pair[corner * 24 + 16 + place] = v.Z;
     }
 
     /// <summary>What a face was worth the last time (the points it covered); the least worthy is replaced first.</summary>
-    public static ref int Worth(float* pair, int place) => ref ((int*)(pair + CornerFloats))[place];
+    public static ref int Worth(float* pair, int place) => ref ((int*)(pair + (place >> 3) * Group + CornerFloats))[place & 7];
+
+    /// <summary>Copies the worths of all faces, to be crossed out one by one.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void CopyWorths(float* pair, int* to)
+    {
+        for (int group = 0; group < Places / 8; group++)
+            Vector256.LoadAligned((int*)(pair + group * Group + CornerFloats)).Store(to + group * 8);
+    }
+
+    /// <summary>The place with the most worth left, or -1 when none has any.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int Best(int* worths)
+    {
+        var most = Vector256.Load(worths);
+
+        for (int i = 8; i < Places; i += 8)
+            most = Vector256.Max(most, Vector256.Load(worths + i));
+
+        var half = Vector128.Max(most.GetLower(), most.GetUpper());
+        half = Vector128.Max(half, Vector128.Shuffle(half, Vector128.Create(2, 3, 0, 1)));
+        half = Vector128.Max(half, Vector128.Shuffle(half, Vector128.Create(1, 0, 3, 2)));
+        int best = half.ToScalar();
+
+        if (best <= 0)
+            return -1;
+
+        var wanted = Vector256.Create(best);
+
+        for (int i = 0; ; i += 8)
+        {
+            uint here = Vector256.Equals(Vector256.Load(worths + i), wanted).ExtractMostSignificantBits();
+
+            if (here != 0)
+                return i + BitOperations.TrailingZeroCount(here);
+        }
+    }
 
     /// <summary>
     /// The line that was clear the last time, so that a player in sight costs one walk: 0 for none, else 1 + the point
     /// + 128 when it left from the viewer's lead + 256 times the turn the cloud was at.
     /// </summary>
-    public static ref int ClearLine(float* pair) => ref ((int*)(pair + CornerFloats + 8))[0];
+    public static ref int ClearLine(float* pair) => ref ((int*)(pair + ClearAt))[0];
 
     /// <summary>Lowers every face's worth, so that one that stopped helping is replaced in the end.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void Fade(float* pair)
     {
-        int* worth = (int*)(pair + CornerFloats);
-        (Vector256.LoadAligned(worth) >> 1).StoreAligned(worth);
+        for (int group = 0; group < Places / 8; group++)
+        {
+            int* worth = (int*)(pair + group * Group + CornerFloats);
+            (Vector256.LoadAligned(worth) >> 1).StoreAligned(worth);
+        }
     }
 
     /// <summary>
-    /// The remembered faces as seen from one eye: for each the four edge planes through the eye and its own plane. One
+    /// One group of remembered faces as seen from one eye: for each the four edge planes through the eye and its own plane. One
     /// setup serves all points of the target.
     /// </summary>
     public struct FromEye
@@ -125,10 +194,11 @@ public sealed unsafe class PairWalls : IDisposable
         private fixed float normal[24];
         private fixed float gap[8];
 
-        /// <summary>Prepares all eight faces for an eye.</summary>
+        /// <summary>Prepares the eight faces of a group for an eye.</summary>
         [SkipLocalsInit]
-        public void Prepare(float* pair, Vector3 eye)
+        public void Prepare(float* pair, int group, Vector3 eye)
         {
+            pair += group * Group;
             var ox = Vector256.Create(eye.X);
             var oy = Vector256.Create(eye.Y);
             var oz = Vector256.Create(eye.Z);
@@ -168,8 +238,8 @@ public sealed unsafe class PairWalls : IDisposable
         }
 
         /// <summary>
-        /// Takes the points out of <paramref name="left"/> whose line from the eye the face at <paramref name="place"/>
-        /// stops, and answers how many it took.
+        /// Takes the points out of <paramref name="left"/> whose line from the eye the group's face at <paramref name="place"/>
+        /// (0 to 7) stops, and answers how many it took.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveOptimization), SkipLocalsInit]
         public int Cover(int place, Vector3 eye, float* points, int count, ref PointSet left)

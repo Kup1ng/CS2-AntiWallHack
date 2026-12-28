@@ -18,6 +18,9 @@ public sealed class Session
     /// <summary>Whether everybody is everybody's enemy.</summary>
     public required bool Ffa { get; init; }
 
+    /// <summary>Ticks of a round; at the start of each everybody is put somewhere else at once.</summary>
+    public required int Round { get; init; }
+
     /// <summary>Whether <paramref name="viewer"/> is filtered against <paramref name="target"/>.</summary>
     public bool Enemy(int viewer, int target) => viewer != target && (Ffa || Teams[viewer] != Teams[target]);
 }
@@ -58,21 +61,15 @@ public sealed class Walkers
         random = new Random(seed);
     }
 
-    /// <summary>Plays a session of so many players for so many seconds.</summary>
-    public Session Play(int players, float seconds, bool ffa)
+    /// <summary>
+    /// Plays a session of so many players for so many seconds. A round starts every <paramref name="round"/> seconds: each
+    /// team side by side at a place of its own, or, all against all, everybody anywhere.
+    /// </summary>
+    public Session Play(int players, float seconds, bool ffa, float round = 20)
     {
-        int ticks = (int)(seconds * 64);
+        int ticks = (int)(seconds * 64), roundTicks = (int)(round * 64);
         var walkers = new Walker[players];
         byte[] teams = [.. Enumerable.Range(0, players).Select(i => (byte)(i < players / 2 ? 2 : 3))];
-        middle = nav.Place(random).At;
-
-        for (int i = 0; i < players; i++)
-        {
-            var (polygon, at) = nav.Place(random);
-            walkers[i] = new Walker { At = at, Polygon = polygon };
-            Travel(walkers[i]);
-        }
-
         var states = new PlayerState[ticks][];
         var grounded = new bool[ticks][];
 
@@ -80,8 +77,8 @@ public sealed class Walkers
         {
             float now = t * Tick;
 
-            if (crowd && t % (20 * 64) == 0)
-                middle = nav.Place(random).At;
+            if (t % roundTicks == 0)
+                Spawn(walkers, teams, ffa);
 
             states[t] = new PlayerState[players];
             grounded[t] = new bool[players];
@@ -93,7 +90,28 @@ public sealed class Walkers
             }
         }
 
-        return new Session { States = states, Grounded = grounded, Teams = teams, Ffa = ffa };
+        return new Session { States = states, Grounded = grounded, Teams = teams, Ffa = ffa, Round = roundTicks };
+    }
+
+    private void Spawn(Walker[] walkers, byte[] teams, bool ffa)
+    {
+        middle = nav.Place(random).At;
+        var (one, other) = (nav.Place(random), nav.Place(random));
+
+        for (int attempt = 0; attempt < 100 && Vector3.Distance(one.At, other.At) < 1500; attempt++)
+            other = nav.Place(random);
+
+        for (int i = 0; i < walkers.Length; i++)
+        {
+            var home = teams[i] == 2 ? one : other;
+            var (polygon, at) = nav.Place(random);
+
+            for (int attempt = 0; !ffa && Vector3.Distance(at, home.At) > 350; attempt++)
+                (polygon, at) = attempt < 2000 ? nav.Place(random) : home;
+
+            walkers[i] = new Walker { At = at, Polygon = polygon };
+            Travel(walkers[i]);
+        }
     }
 
     private static Vector3 Nearest(Walker[] all, int me, byte[] teams, bool ffa)
