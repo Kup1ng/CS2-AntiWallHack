@@ -128,7 +128,7 @@ internal sealed class PeekTrace
 
         target.Angles.ToDirectionVectors(out var forward, out _, out _);
         Vector lo = target.Mins - new Vector(padding, padding, 0);
-        Vector hi = target.Maxs + new Vector(padding, padding, padding);
+        Vector hi = target.Maxs + new Vector(padding, padding, Math.Min(padding, 8f)); // as the filter: at most 8 above the head
         padded[0] = target.Eye;
         padded[1] = target.Origin + (lo + hi) * 0.5f;
 
