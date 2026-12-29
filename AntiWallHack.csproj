@@ -5,8 +5,8 @@
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
-    <!-- Upstream's release 1.0.5 is the base; from 1.0.6 on the number is the fork's own, with its suffix. -->
-    <Version>1.0.6-ace.1</Version>
+    <!-- Upstream's release 1.0.5 is the base; from 1.0.6 on the number is the fork's own. Its suffix is -csclub.N since 1.0.7. -->
+    <Version>1.0.7-csclub.1</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
   <ItemGroup>

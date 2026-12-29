@@ -221,7 +221,7 @@ What the fork keeps different from the newer 1.0.5 build:
 - the smoke layout proof below instead of the binary list (the list only labels the log line);
 - test-only diagnostics: `awh_perf`, `awh_test_bot_viewers`, `awh_compare`, `awh_smoke_probe`, `awh_peek`.
 
-The plugin version is `1.0.5-ace.N`.
+The plugin version is `<number>-csclub.N` since `1.0.7-csclub.1`. The number is the fork's own from 1.0.6 on, N counts the releases with the same number. Earlier releases had the suffix `-ace.N`.
 
 ## VIS tables of this fork's releases
 
@@ -231,7 +231,7 @@ A VIS table belongs to one exact build of a map's `.vpk` (its size and hash are 
 
 The tables were made with ZusDev's [VisBaker](https://github.com/ZusDev/VisBaker) 1.0.0 (MIT) and one small addition: these three map files store some numbers with two KV3 value types VisBaker 1.0.0 does not know (26 and 27, the constants 0 and 1 as uint32), so it stops at them with `Unknown KV3 type: 26`. The addition and how to build it are in [`tools/visbaker`](tools/visbaker). With it, VisBaker still makes the nine other tables byte for byte as they were released.
 
-`1.0.6-ace.1` changes the table of `de_train`: its bushes no longer count as walls (`wall-rule.patch`, the same rule as for the sight trees). With that patch the eleven other tables come out byte for byte as they were. The tables are used only where a map has no sight tree.
+`1.0.6-ace.1` changes the table of `de_train`: its bushes no longer count as walls (`wall-rule.patch`, the same rule as for the sight trees). With that patch the eleven other tables come out byte for byte as they were. The tables are used only where a map has no sight tree. `1.0.7-csclub.1` has the same tables.
 
 ## Smoke filtering on new CS2 builds (fork)
 
