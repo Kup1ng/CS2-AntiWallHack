@@ -3,7 +3,8 @@
 How the plugin finds out who sees whom when a map has a sight tree: what was built, how fast and how right it is, and what is
 still unknown. The code is in [`src/Sight`](../src/Sight/README.md), the tools that measured it without a game in
 [`tools/thirty-two`](../tools/thirty-two), the tool that makes the trees in [`tools/bake`](../tools/bake). "The older check" is
-the way of 1.0.5: a VIS table and the engine's traces. It is unchanged and runs where a map has no tree.
+the way of 1.0.5: a VIS table and the engine's traces. It runs where a map has no tree, and one thing in it has changed: since
+1.0.7 it uses at most 38 of the padding, as far as the tables are proven.
 
 ## The goal
 
@@ -40,6 +41,10 @@ trace took 2.4 to 4.0 us. Replaying made sessions of 32 players through its rule
 | 16 v 16, all in one part of the map | 2,800 to 5,300 | 10,600 | 7 to 21 ms |
 | 32, all v all | 6,300 to 12,200 | 16,200 | 15 to 49 ms |
 | 32, all v all, padding 48, distance 64 | 18,000 | 21,800 | 43 to 72 ms |
+
+The last row is from before 1.0.7: a padding above 38 left the table without use. Now the padding ends at 38 there. With 20
+players, all v all, and padding 48 the older check asks for 2,708 lines a tick on de_dust2, 3,541 on de_mirage and 3,046 on
+de_inferno, about as many as with 28 (2,740, 3,579 and 3,085). Before, it asked for 7,120, 7,251 and 7,319.
 
 The plugin stops at 4,096 lines (`MaxTracesPerTick`), which alone is 10 to 16 ms, and shows everybody it did not get to. No
 trimming around the traces mends that: the traces have to go. They also cannot run on other threads, because the engine's
@@ -87,7 +92,8 @@ place: standing height for one who is ducked, and a tenth of a second further al
 50 ms for a round trip. The third place stands in for the longer lead that the older check gives to every human viewer. They go
 to:
 
-- the older check's own 12 points, in the same places. So whatever its lines show, these show;
+- the older check's own 12 points, in the same places. So whatever its lines show, these show (up to a padding of 38; above
+  it the older check stops there, and its corners lie further in);
 - 4 padded corners at half height;
 - 32 points on the real hull. The cloud turns every tick: 512 places in 16 ticks;
 - the same cloud where the target itself will soon be, when it moves.
@@ -272,8 +278,11 @@ one. The truth is 260 points on the real hull, seen from the real eye.
 | 16 v 16 in one part, 3 sessions, today | 936 | 599 | 116 of 3,854 | 2.0 s | 95.7 % |
 | the same, new | 30 | 4 | 13 of 3,296 | 94 ms | 95.0 % |
 
-In all 18 sessions there was **no** pair and tick that today's rule sends and the new one withholds. What the new rule still
-misses are slits: a hand's width between two edges that falls between the points. Today's plugin misses the same ones.
+The rows with padding 48 are from before 1.0.7, when the older rule used all of it. In all 18 sessions there was **no** pair and
+tick that today's rule sends and the new one withholds. With padding 48 and the older rule at 38 there are some: 588, 408 and
+1,112 of 1.46 million on de_dust2, de_mirage and de_inferno, where one sees a corner of its box that the other does not have.
+What the new rule still misses are slits: a hand's width between two edges that falls between the points. Today's plugin
+misses the same ones.
 
 The price is hiding a little less. The seven points with a grace time of 128 ticks come from the round starts, every 20
 seconds here: a pair left undecided stays shown for two seconds.

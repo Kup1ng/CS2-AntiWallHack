@@ -139,7 +139,7 @@ The included config.jsonc contains:
 }
 ```
 
-`SightTree` is `auto` (a sight tree where the map has one) or `off` (always the older check, exactly as in 1.0.5). `false` is `off` too; anything else counts as `auto`.
+`SightTree` is `auto` (a sight tree where the map has one) or `off` (always the older check, as in 1.0.5; what differs above a padding of 38 is told below). `false` is `off` too; anything else counts as `auto`.
 
 ### Adjusting corner pop-in
 
@@ -155,7 +155,7 @@ For players who still see enemies pop in, the author suggests:
 
 With a sight tree there is less to adjust: many more points are tried, a ducked viewer is also checked from standing height, and a viewer whose connection needs more than 50 ms for a round trip a tenth of a second further along.
 
-In the older check a `BoundsPadding` above 38 turns the VIS map off for every player (`VisibilityMap.TrustHull` refuses the padded hull), so every viewer-enemy pair is traced: more trace work per tick, and no pair is hidden by the VIS map alone.
+A sight tree takes `BoundsPadding` as it is set. The older check uses at most 38 of it, for its VIS tables and for its rays: the tables are baked for a body with a margin of up to 38 units, and for a wider one "cannot be seen from here" is not proven. Up to 1.0.6 a higher value left the tables without use on every map without a tree, so that every viewer-enemy pair had to be traced; since 1.0.7 it only stops at 38 there. So 48 is fine with and without trees.
 
 ## Performance
 
@@ -217,7 +217,8 @@ The 1.0.5 release notes also mention an `mp_playerid` change. It is not in the 1
 
 What the fork keeps different from the newer 1.0.5 build:
 
-- speed work that withholds exactly what that build withholds (each equivalence is explained in the code comments, and `awh_compare` checks it on a live server);
+- speed work that withholds exactly what that build withholds, at a `BoundsPadding` of up to 38 (each equivalence is explained in the code comments, and `awh_compare` checks it on a live server);
+- above 38 the older check goes on with a padding of 38 and its VIS table, where that build drops the table and traces every pair;
 - the smoke layout proof below instead of the binary list (the list only labels the log line);
 - test-only diagnostics: `awh_perf`, `awh_test_bot_viewers`, `awh_compare`, `awh_smoke_probe`, `awh_peek`.
 
@@ -271,10 +272,10 @@ Server console commands:
 [awh-compare] tree pairs=.. both_hide=.. both_show=.. | only the tree hides: old_saw_walls=.. old_saw_smoke=.. old_smoke_used_up=.. old_grace=.. old_unknown=.. | only the older way hides: tree_sees=.. tree_grace=.. tree_undecided=..
 ```
 
-`old_saw_walls` must stay at next to nothing: the older way sees the target on this very tick, and the tree says walls hide it. Each case is printed with the line in question. `old_saw_smoke` is the same for smoke. The other counts of the first half are the older way's own slack: it had used up its allowance of smoke walks (`old_smoke_used_up`) or traces (`old_unknown`), or had not asked again yet (`old_grace`). The second half is what the new way shows more. The rest of this section is about comparing the older check with upstream's.
+`old_saw_walls` must stay at next to nothing: the older way sees the target on this very tick, and the tree says walls hide it. Each case is printed with the line in question. `old_saw_smoke` is the same for smoke. Both mean this only at a `BoundsPadding` of up to 38: above it the tree looks at the corners of a wider body than the older way does, and one of the two may see a corner that the other does not have. The other counts of the first half are the older way's own slack: it had used up its allowance of smoke walks (`old_smoke_used_up`) or traces (`old_unknown`), or had not asked again yet (`old_grace`). The second half is what the new way shows more. The rest of this section is about comparing the older check with upstream's.
 
 
-The fork carries a copy of upstream's pipeline (release 1.0.5, ported from the decompiled DLL: `PlayerVisibility`, `LineOfSight` and `PlayerSnapshot` under `src/Reference/`, unchanged except for the `awh_test_bot_viewers` switch in its `Eligible`, four test counters, a read-only `FilterSameTeam` accessor and an `EngineLatency` snapshot field that records its latency read). While compare is on, the copy runs after every pass of the fork's filter (each CheckTransmit call, and each tick-driven pass of `awh_test_bot_viewers 2`) on the same tick, with the same viewers in the same order. It has its own snapshots, pair state, trace budget and smoke state, and it never withholds anything. For each recipient the harness compares whether each side filters that recipient at all, and the set of entity indices each side would withhold. After each pass it also compares the two pipelines' internal state: every pair verdict and deadline (64x64), the trace and budget-skip counts, and the smoke filter's state. Every filter reset, per-player invalidation (spawn, death, disconnect) and HE detonation reaches both sides. The fork's withholds do not change, and with compare off the only added cost is a null test and the fork's own `EngineLatency` field store (one float per human viewer per pass).
+The fork carries a copy of upstream's pipeline (release 1.0.5, ported from the decompiled DLL: `PlayerVisibility`, `LineOfSight` and `PlayerSnapshot` under `src/Reference/`, unchanged except for the `awh_test_bot_viewers` switch in its `Eligible`, four test counters, a read-only `FilterSameTeam` accessor, an `EngineLatency` snapshot field that records its latency read, and a padding that ends at 38 as in the fork). While compare is on, the copy runs after every pass of the fork's filter (each CheckTransmit call, and each tick-driven pass of `awh_test_bot_viewers 2`) on the same tick, with the same viewers in the same order. It has its own snapshots, pair state, trace budget and smoke state, and it never withholds anything. For each recipient the harness compares whether each side filters that recipient at all, and the set of entity indices each side would withhold. After each pass it also compares the two pipelines' internal state: every pair verdict and deadline (64x64), the trace and budget-skip counts, and the smoke filter's state. Every filter reset, per-player invalidation (spawn, death, disconnect) and HE detonation reaches both sides. The fork's withholds do not change, and with compare off the only added cost is a null test and the fork's own `EngineLatency` field store (one float per human viewer per pass).
 
 Server console commands (not saved):
 
@@ -325,7 +326,7 @@ For each evaluated viewer and each enemy the filter applies to, once per tick:
 Server console commands (not saved):
 
 - `awh_peek on [budget]` starts a new probe (budget: traces per tick, 35 to 16384, default 1024).
-- `awh_peek status` prints one line of counters.
+- `awh_peek status` prints one line of counters and the settings (`table_pad` is what the older check uses of `pad`).
 - `awh_peek report` prints the whole report (also to the server log).
 - `awh_peek reset` clears the counters and events.
 - `awh_peek off` stops the probe and logs the status line; `report` still prints the counters until the next `on`.
@@ -336,7 +337,7 @@ Reading the report:
 
 - `false_hidden: ticks=.. streaks=..` counts ticks (and runs of consecutive ticks, "streaks") in which an enemy was withheld while the truth was in sight. Healthy is 0. `by_reason` says why the filter hid the pair when the streak started: `vis` (the VIS map short-cut), `smoke` (one of the filter's own padded sample lines is clear of walls or indeterminate, for example starting in solid, so the filter's trace loop could not have answered hidden and only smoke can have hidden it), `walls` (every one of the filter's own sample lines is blocked; smoke is not ruled out when volumes were active) or `unknown` (out of budget). `by_first_visible` says which truth point was found in sight first, in the order eye, head top, hull, weapon tip: `eye`, `head_top`, `hull` (a body point while the eye and head top were blocked) or `weapon_tip` (only the weapon tip was in sight, no body point). Weapon-tip streaks are usually a gun barrel through a corner; body exposures count as `hull` even when the tip was in sight too.
 - `false_hidden streak ticks` is the streak length histogram (ticks; 1 tick = 15.6 ms at 64 tick). `late_reveal` streaks ended with the enemy being sent: the reveal came that many ticks after the real sight opened. `unseen_exposure` streaks ended with the truth closing again while the enemy was still withheld: the viewer never received an enemy that was in sight. `cut` counts streaks whose tracking stopped (budget, the pair left the pass, a reset, a spawn, death or disconnect).
-- Each streak gets a `false_hidden` line in the server log when it ends (at most 300 per `on`; the report also prints the last 16, `end=open` for running ones): map, tick, viewer and enemy slots (`(bot)` for bots; never names or SteamIDs), the reason, the length, distance, both horizontal speeds, the viewer's corner lead length, the padding, the smoke volumes captured on that tick (`?` when no smoke check ran yet in that tick, `off` when smoke filtering is off), the first visible point, the viewer's ping at the reveal, and both positions rounded to units.
+- Each streak gets a `false_hidden` line in the server log when it ends (at most 300 per `on`; the report also prints the last 16, `end=open` for running ones): map, tick, viewer and enemy slots (`(bot)` for bots; never names or SteamIDs), the reason, the length, distance, both horizontal speeds, the viewer's corner lead length, the padding this pair was judged with, the smoke volumes captured on that tick (`?` when no smoke check ran yet in that tick, `off` when smoke filtering is off), the first visible point, the viewer's ping at the reveal, and both positions rounded to units.
 - `reveals=..` counts withheld-to-sent transitions, `by` what the filter's pair state said on that tick: `visible` (the check saw the padded box from the eye or the lead), `unknown` (the check could not decide, for example its own trace budget), `held` (a grace deadline set earlier, for example by the reverse bot direction), `grace` and `bundle` (rare), `unchecked`. `unmeasured` reveals had no known truth on the tick before (budget); `rehidden_before_sight` reveals were withheld again before the truth opened; `watch_dropped` lost their truth to the budget.
 - `margin` is, for each reveal, the number of ticks from the reveal to the tick the truth first opened, shown in ms at 64 tick: positive = the enemy was sent that long before the real sight opened, `zero` = on the same tick, negative (`late`) = after it (the late-reveal streak length), `never` = the truth did not open within 128 ticks (2 s). Lines split the margins by viewer kind (`human_viewer`, `bot_viewer`) and by who moved at the reveal (`still`, `viewer_moving`, `target_moving`, `both_moving`; moving = at least 30 units/s horizontally); `margin bins` lists every margin in ticks.
 - `viewer slot=..` lines (human viewers only) give the ping (`CCSPlayerController.m_iPing`, sampled at each reveal), that viewer's false-hidden ticks and margins. A server-side margin is only useful to the client if the entity arrives before the client's own view of the corner opens; as a rough reading, a margin shorter than the viewer's ping plus about two ticks of interpolation can show as a late appearance on that client even though the server sent the enemy before the server's line of sight opened. A slot may belong to different players over a session; `awh_peek reset` between tests keeps them apart.

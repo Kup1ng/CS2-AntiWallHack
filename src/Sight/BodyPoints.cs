@@ -13,16 +13,17 @@ namespace AntiWallHack.Sight;
 public readonly record struct Body(Vector3 Origin, Vector3 Eye, Vector3 Mins, Vector3 Maxs, Vector3 Forward, Vector3 Lead);
 
 /// <summary>
-/// The points of every player that a line of sight is tried to. The first twelve are the plugin's own (eye, middle, the
+/// The points of every player that a line of sight is tried to. The first twelve are the older check's (eye, middle, the
 /// eight corners of the padded box, two points ahead of the weapon), at the same place and in the same order, so
-/// whatever the plugin shows today is shown here too. The others only add chances to be seen: four padded corners at
-/// half height, a cloud over the real hull, and for a moving player the same cloud where the player will soon be.
+/// whatever that check shows is shown here too; only above a padding of 38, where it stops, its corners lie further in.
+/// The others only add chances to be seen: four padded corners at half height, a cloud over the real hull, and for a moving
+/// player the same cloud where the player will soon be.
 /// The cloud turns: each tick has another <see cref="Turns"/>th of 512 places on the hull. One line that arrives shows a
 /// player for the whole grace time (20 ticks and more), so in that time a slit is looked through at all 512.
 /// </summary>
 public sealed unsafe class BodyPoints : IDisposable
 {
-    /// <summary>The plugin's twelve points.</summary>
+    /// <summary>The twelve points of the older check.</summary>
     public const int Plugin = 12;
 
     /// <summary>Points of a player that stands still.</summary>

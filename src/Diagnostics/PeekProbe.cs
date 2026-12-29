@@ -234,11 +234,13 @@ internal sealed partial class PeekProbe
     {
         var settings = visibility.PeekSettings;
         PeekReason reason;
+        float padding = settings.TablePadding;
 
         if (visibility.PeekWalled(viewer.Slot, target.Slot) is { } walled)
         {
             // The sight tree decided: its own lines tell a wall from a smoke.
             reason = walled ? PeekReason.Walls : PeekReason.Smoke;
+            padding = settings.BoundsPadding;
         }
         else if (visMap != null && visMap.Blocked(viewer.Cell, viewer.PeekCell, target.Cell))
         {
@@ -246,7 +248,7 @@ internal sealed partial class PeekProbe
         }
         else
         {
-            reason = tracer.FilterLines(viewer, target, settings.BoundsPadding) switch
+            reason = tracer.FilterLines(viewer, target, padding) switch
             {
                 PeekSight.Visible => PeekReason.Smoke,
                 PeekSight.Hidden => PeekReason.Walls,
@@ -268,7 +270,7 @@ internal sealed partial class PeekProbe
             ViewerSpeed = Horizontal(viewer),
             TargetSpeed = Horizontal(target),
             Lead = viewer.EyeLead.Length(),
-            Padding = settings.BoundsPadding,
+            Padding = padding,
             SmokeVolumes = smoke.PeekAvailable ? smoke.PeekVolumes : -2,
             Point = point,
             ViewerX = (int)MathF.Round(viewer.Eye.X),

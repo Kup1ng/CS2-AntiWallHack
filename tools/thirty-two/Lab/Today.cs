@@ -4,12 +4,13 @@ using AntiWallHack.Sight;
 namespace AntiWallHack.ThirtyTwo;
 
 /// <summary>
-/// The rule of version 1.0.5-ace.3: the VIS table first, then lines from the eye (and from its lead) to the plugin's
-/// twelve points, each until one is clear. The lines are answered from the map's static geometry instead of by the
-/// engine; there are no smokes, doors or props in these sessions.
+/// The rule of the older check: the VIS table first, then lines from the eye (and from its lead) to its twelve points, each
+/// until one is clear. As in the plugin its padding ends at <see cref="VisibilityMap.WidestPadding"/>. The lines are answered
+/// from the map's static geometry instead of by the engine; there are no smokes, doors or props in these sessions.
 /// </summary>
-internal sealed class Today(SightTree tree, VisibilityMap? vis, SightField shared)
+internal sealed class Today(SightTree tree, VisibilityMap? vis, SightField shared) : IDisposable
 {
+    private readonly BodyPoints points = new(64);
     private readonly Vector3[] eyes = new Vector3[64];
     private readonly int[] cells = new int[64], peeks = new int[64];
 
@@ -22,9 +23,11 @@ internal sealed class Today(SightTree tree, VisibilityMap? vis, SightField share
     /// <summary>Starts a tick.</summary>
     public void BeginTick() => (Lines, Table) = (0, 0);
 
-    /// <summary>Takes in a player that <paramref name="shared"/> already holds (its lead and points are the plugin's own).</summary>
+    /// <summary>Takes in a player that <paramref name="shared"/> already holds (its lead is the plugin's own).</summary>
     public void Set(int player, in PlayerState state, bool grounded, float padding)
     {
+        padding = MathF.Min(padding, VisibilityMap.WidestPadding);
+        points.Set(player, new Body(state.Origin, state.Eye, state.Mins, state.Maxs, state.Forward, Vector3.Zero), padding, false);
         eyes[player] = state.Eye;
         cells[player] = peeks[player] = -1;
         var lead = shared.Lead(player);
@@ -56,7 +59,7 @@ internal sealed class Today(SightTree tree, VisibilityMap? vis, SightField share
             {
                 Lines++;
 
-                if (tree.Blocker(start == 0 ? eyes[viewer] : eyes[viewer] + lead, shared.Points.At(target, point)) < 0)
+                if (tree.Blocker(start == 0 ? eyes[viewer] : eyes[viewer] + lead, points.At(target, point)) < 0)
                     return false;
             }
 
@@ -70,7 +73,7 @@ internal sealed class Today(SightTree tree, VisibilityMap? vis, SightField share
 
         for (int line = 0; line < 2 * BodyPoints.Plugin; line++)
         {
-            Vector3 from = eyes[viewer] + (line < BodyPoints.Plugin ? Vector3.Zero : shared.Lead(viewer)), to = shared.Points.At(target, line % BodyPoints.Plugin);
+            Vector3 from = eyes[viewer] + (line < BodyPoints.Plugin ? Vector3.Zero : shared.Lead(viewer)), to = points.At(target, line % BodyPoints.Plugin);
 
             if (tree.Blocker(from, to) < 0)
                 said.Add($"line {line} from {from} to {to}: {brute.Judge(from, to)}");
@@ -78,4 +81,7 @@ internal sealed class Today(SightTree tree, VisibilityMap? vis, SightField share
 
         return string.Join("; ", said);
     }
+
+    /// <summary>Frees the points.</summary>
+    public void Dispose() => points.Dispose();
 }

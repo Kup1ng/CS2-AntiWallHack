@@ -22,6 +22,11 @@ public sealed class Config
     [JsonConverter(typeof(TreeSwitch))]
     public string SightTree { get; set; } = "auto";
 
+    // The padding of the older check, for its VIS table and its lines alike: BoundsPadding as far as the tables are proven.
+    // With a wider body no table could be used at all, and the engine would have to trace every pair. The sight tree has no
+    // such limit and takes BoundsPadding as it is. (1.0.5, and this fork before 1.0.7, dropped the table instead.)
+    internal float TablePadding => Math.Min(BoundsPadding, VisibilityMap.WidestPadding);
+
     internal bool UseSightTree => SightTree != "off";
 
     internal static bool CanFilterWithConvar(string? value)

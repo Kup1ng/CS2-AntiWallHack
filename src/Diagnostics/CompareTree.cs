@@ -6,7 +6,8 @@ namespace AntiWallHack;
 /// <summary>
 /// awh_compare while a sight tree answers. The two ways are not meant to be equal then, so instead of demanding equal
 /// traces, smoke state and pair values it counts every pair on every tick by what each side does with it, and why. What
-/// must stay at nothing is <c>old_saw_walls</c>: the older way sees the target now and the tree says walls hide it.
+/// must stay at nothing is <c>old_saw_walls</c>: the older way sees the target now and the tree says walls hide it. (Up to a
+/// BoundsPadding of 38. Above it the older way stops there, and its corners are not the tree's.)
 /// </summary>
 internal sealed class CompareTree(ILogger logger, SmokeManager? oldSmoke)
 {

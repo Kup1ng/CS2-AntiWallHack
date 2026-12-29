@@ -96,7 +96,7 @@ internal sealed partial class PeekProbe
         int watching = watchFrom.Count(w => w >= 0);
         return $"[awh-peek] on={(Active ? 1 : 0)} map={map} seconds={(long)(DateTime.UtcNow - Started).TotalSeconds} ticks={Ticks} passes={Passes} pair_ticks={PairTicks} withheld_ticks={WithheldTicks} " +
             $"false_hidden_ticks={FalseHiddenTicks} streaks={Streaks} open={openStreaks} reveals={Reveals} watching={watching} truth_traces={tracer.Total} indeterminate={tracer.Indeterminate} budget={tracer.Budget} budget_skips={BudgetSkips} " +
-            $"settings: pad={F(settings.BoundsPadding)} lead_s={F(settings.CornerPredictionSeconds)} lead_max={F(settings.CornerMaxDistance)} prediction={(settings.CornerPrediction ? 1 : 0)} grace={settings.VisibleGraceTicks}";
+            $"settings: pad={F(settings.BoundsPadding)} table_pad={F(settings.TablePadding)} lead_s={F(settings.CornerPredictionSeconds)} lead_max={F(settings.CornerMaxDistance)} prediction={(settings.CornerPrediction ? 1 : 0)} grace={settings.VisibleGraceTicks}";
     }
 
     /// <summary>The full report, one string per line.</summary>

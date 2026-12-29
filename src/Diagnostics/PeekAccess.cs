@@ -35,7 +35,7 @@ internal sealed partial class PlayerVisibility
     /// <summary>awh_peek: with a sight tree, whether walls alone hide the target; null with the older check.</summary>
     internal bool? PeekWalled(int viewer, int target) => treeSight?.Walled(viewer, target);
 
-    /// <summary>awh_peek: the filter's settings (BoundsPadding, CornerPredictionSeconds).</summary>
+    /// <summary>awh_peek: the filter's settings (BoundsPadding, TablePadding, CornerPredictionSeconds).</summary>
     internal Config PeekSettings => settings;
 
     /// <summary>awh_peek: the smoke filter, to tell whether smoke volumes were captured this tick.</summary>

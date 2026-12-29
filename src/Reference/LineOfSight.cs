@@ -7,7 +7,8 @@
 // (AntiWallHack.Reference: PlayerVisibility, LineOfSight, PlayerSnapshot and IgnoredEntityAddresses resolve to these
 // copies, every other type to the shared original); in PrepareViewer, the EngineLatency read goes through a local that is
 // also stored in the test field viewer.EngineLatency (Compensate gets the same value), so awh_compare can check that
-// both pipelines read the same latency.
+// both pipelines read the same latency; and the wall samples take Config.TablePadding, as the fork's do since 1.0.7
+// (that is BoundsPadding up to 38; upstream takes it at any value).
 
 using SwiftlyS2.Shared;
 using SwiftlyS2.Shared.Natives;
@@ -242,7 +243,7 @@ internal sealed class LineOfSight
     private void BuildSamples(PlayerSnapshot target)
     {
         target.Angles.ToDirectionVectors(out var forward, out _, out _);
-        FillSamples(target, forward, settings.BoundsPadding, samplePoints[target.Player.PlayerID]);
+        FillSamples(target, forward, settings.TablePadding, samplePoints[target.Player.PlayerID]);
         FillSamples(target, forward, SmokeBoundsPadding, smokePoints[target.Player.PlayerID]);
         samplesReady[target.Player.PlayerID] = true;
     }

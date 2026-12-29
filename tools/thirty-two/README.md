@@ -35,7 +35,7 @@ never started.
 | `replay` | The same session through today's rule and the new one, both held against the truth | `seconds=60` `players=32` `ffa=1` `seed=7` `crowd=0` `vis=<folder of .awvis tables>` `tell=1` (every tick on which somebody in sight is withheld, and why the two rules differ) |
 
 All take `padding=28`, `lead=0.2`, `distance=48` (the plugin's BoundsPadding, CornerPredictionSeconds, CornerMaxDistance)
-and `sidelead=1`. `least=24` leaves solids out that are narrower than that in two directions; `from=<folder>` takes baked
+and `sidelead=1`. Today's rule uses at most 38 of the padding, as the plugin's older check does. `least=24` leaves solids out that are narrower than that in two directions; `from=<folder>` takes baked
 trees instead of building them.
 
 The walkers run, walk, hold corners, jiggle, crouch and jump over the map's navigation mesh at 64 ticks a second; they are

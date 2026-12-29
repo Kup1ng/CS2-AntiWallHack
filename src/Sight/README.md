@@ -13,7 +13,7 @@ From the bottom up:
   refused when it is damaged. All servers of a machine that open the same file share its memory.
 - `WallGrower`: joins the faces of one flat wall into large convex quads. The tree does not use them for its answers; they
   are what a pair of players remembers, a hair smaller than they are.
-- `BodyPoints`: the points of a player that lines are tried to. The first twelve are the plugin's own; a cloud of 32 more
+- `BodyPoints`: the points of a player that lines are tried to. The first twelve are the older check's; a cloud of 32 more
   lies elsewhere on the hull on every tick, 512 places in 16 ticks.
 - `PairWalls`: for each ordered pair the sixteen walls that stopped its lines last, tested against all points at once.
 - `MovingWalls`: boxes of doors, breakable things and props (`Pose`: how one stands). Only a line that touches one is worth

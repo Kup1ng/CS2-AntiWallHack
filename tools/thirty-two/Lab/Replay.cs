@@ -50,7 +50,7 @@ internal static class Replay
 
         using (var field = new SightField(tree, players, settings))
         {
-            var rule = new Today(tree, vis, field);
+            using var rule = new Today(tree, vis, field);
             Clock oldClock = new(players, grace, everyTick: false), newClock = new(players, grace, everyTick: true);
 
             for (int t = 0; t < ticks; t++)
@@ -79,7 +79,8 @@ internal static class Replay
                         if (oldClock.Due(v, o, t) && !(oldHidden = rule.Hidden(v, o)))
                         {
                             oldClock.Seen(v, o, t);
-                            // The heart of it: whatever today's rule calls visible the new one calls visible.
+                            // The heart of it: whatever today's rule calls visible the new one calls visible (up to a padding
+                            // of 38: above it today's corners lie further in).
                             worseAsked += newHidden ? 1 : 0;
 
                             if (newHidden && brute != null)

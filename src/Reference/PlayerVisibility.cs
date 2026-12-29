@@ -8,7 +8,9 @@
 //   branch perf/world-hit 50cecae), so bots can be reference viewers too; with the switch off it is 1.0.5's expression;
 // - four test counters, ReverseDirections, ReverseQueries, ReverseVisible and SameTeamHidden, which only count
 //   (awh_compare status shows them), and the optional reverse parameter of EvaluateDirection that feeds two of them;
-// - a read-only test accessor, FilterSameTeam (awh_compare arms only when it equals the fork's flag).
+// - a read-only test accessor, FilterSameTeam (awh_compare arms only when it equals the fork's flag);
+// - TrustHull is asked with Config.TablePadding, as in the fork since 1.0.7: the same as BoundsPadding up to 38; above
+//   that 1.0.5 uses no table.
 
 using SwiftlyS2.Shared;
 using Microsoft.Extensions.Logging;
@@ -164,7 +166,7 @@ internal sealed class PlayerVisibility
             frame.Angles = pawn.EyeAngles;
             frame.Buttons = ReadButtons(pawn);
 
-            if (VisibilityMap.TrustHull(new(bounds.Mins.X, bounds.Mins.Y, bounds.Mins.Z), new(bounds.Maxs.X, bounds.Maxs.Y, bounds.Maxs.Z), eye.Z - origin.Z, settings.BoundsPadding, (pawn.Flags & 1) != 0))
+            if (VisibilityMap.TrustHull(new(bounds.Mins.X, bounds.Mins.Y, bounds.Mins.Z), new(bounds.Maxs.X, bounds.Maxs.Y, bounds.Maxs.Z), eye.Z - origin.Z, settings.TablePadding, (pawn.Flags & 1) != 0))
             {
                 frame.Cell = map.Cell(new(origin.X, origin.Y, origin.Z));
             }

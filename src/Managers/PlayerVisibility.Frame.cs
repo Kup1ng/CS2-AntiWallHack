@@ -105,7 +105,7 @@ internal sealed partial class PlayerVisibility
             var frame = pool[slot] ??= new PlayerSnapshot();
             frame.Build(player, pawn, origin, eye, mins, maxs, velocity, angles, team, slot, pawnIdentity.EntityHandle.EntityIndex, ReadButtons(pawn));
 
-            if (map != null && VisibilityMap.TrustHull(new(mins.X, mins.Y, mins.Z), new(maxs.X, maxs.Y, maxs.Z), eye.Z - origin.Z, settings.BoundsPadding, (pawn.Flags & 1) != 0))
+            if (map != null && VisibilityMap.TrustHull(new(mins.X, mins.Y, mins.Z), new(maxs.X, maxs.Y, maxs.Z), eye.Z - origin.Z, settings.TablePadding, (pawn.Flags & 1) != 0))
             {
                 frame.Cell = map.Cell(new(origin.X, origin.Y, origin.Z));
             }

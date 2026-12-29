@@ -267,5 +267,8 @@ internal sealed class VisibilityMap
 
     public bool Blocked(int viewer, int peek, int target) => !Visible(viewer, target) && !Visible(peek, target) && !Visible(target, viewer) && !Visible(target, peek);
 
-    public static bool TrustHull(Vector3 mins, Vector3 maxs, float eyeHeight, float padding, bool grounded) => grounded && CornerPrediction.Finite(mins) && CornerPrediction.Finite(maxs) && float.IsFinite(padding) && padding is >= 0 and <= 38 && mins.X >= -16 && mins.Y >= -16 && mins.Z >= 0 && maxs.X <= 16 && maxs.Y <= 16 && maxs.Z <= 72 && eyeHeight is >= 40 and <= 68;
+    /// <summary>The widest margin around a body that the tables are baked for: what they call hidden is proven up to here.</summary>
+    public const float WidestPadding = 38;
+
+    public static bool TrustHull(Vector3 mins, Vector3 maxs, float eyeHeight, float padding, bool grounded) => grounded && CornerPrediction.Finite(mins) && CornerPrediction.Finite(maxs) && float.IsFinite(padding) && padding is >= 0 and <= WidestPadding && mins.X >= -16 && mins.Y >= -16 && mins.Z >= 0 && maxs.X <= 16 && maxs.Y <= 16 && maxs.Z <= 72 && eyeHeight is >= 40 and <= 68;
 }

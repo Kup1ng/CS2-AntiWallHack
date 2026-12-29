@@ -342,7 +342,7 @@ internal sealed partial class LineOfSight
     private void BuildSamples(PlayerSnapshot target)
     {
         target.Angles.ToDirectionVectors(out var forward, out _, out _);
-        FillSamples(target, forward, settings.BoundsPadding, samplePoints[target.Slot]);
+        FillSamples(target, forward, settings.TablePadding, samplePoints[target.Slot]);
         FillSamples(target, forward, SmokeBoundsPadding, smokePoints[target.Slot]);
         samplesReady[target.Slot] = true;
     }
